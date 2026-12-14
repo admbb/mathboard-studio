@@ -114,7 +114,7 @@ function Editor({board,t,item,close}){
  <strong className="gg-label">GeoGebra</strong>
  <select aria-label="应用模式" disabled={disabled} value={config.mode} onChange={e=>ask({mode:e.target.value})}>{Object.entries(modes).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>
  {!win&&wide&&<button onClick={()=>layoutTo(layout==='split'?'modal':'split')}>{layout==='split'?'恢复弹窗':'左右分屏'}</button>}
- <button disabled={disabled} title="以原点为中心调整视区" onClick={()=>send({action:"center"})}>居中</button><button disabled={disabled} onClick={()=>win?ask({back:true}):detach()}>{win?'返回白板':'独立窗口'}</button>
+ {!win&&<button onClick={()=>layoutTo(layout==="full"?"modal":"full")}>{layout==="full"?"退出全屏":"全屏"}</button>}<button disabled={disabled} title="以原点为中心调整视区" onClick={()=>send({action:"center"})}>居中</button><button disabled={disabled} onClick={()=>win?ask({back:true}):detach()}>{win?'返回白板':'独立窗口'}</button>
  <button className="grow" disabled={busy} onClick={()=>{if(!ready||confirm('关闭编辑器？尚未插入或下载的改动将丢失。'))finish()}}>关闭</button>
  </div>
  <div className="gg-stage">

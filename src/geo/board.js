@@ -3,7 +3,9 @@ export const modes={classic:'经典',geometry:'几何',graphing:'函数绘图'}
 export const origin=location.protocol==='https:'?'https://192.168.100.82:5445':'http://127.0.0.1:5003'
 export function selected(board){
  const ids=board.getAppState().selectedElementIds
- const picked=board.getSceneElements().filter(e=>!e.isDeleted&&ids[e.id])
+ const keys=Object.keys(ids).filter(id=>ids[id])
+ if(keys.length!==1)return
+ const picked=[board.getSceneElementsMapIncludingDeleted().get(keys[0])].filter(e=>e&&!e.isDeleted)
  if(picked.length===1&&picked[0].type==='image'&&picked[0].customData?.geogebra?.schema===1)return picked[0]
 }
 export function validate(b64){

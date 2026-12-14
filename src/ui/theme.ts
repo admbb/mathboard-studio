@@ -44,9 +44,9 @@ const lightTokens: ThemeTokens = {
   textMuted: "#666",
   textFaint: "#999",
 
-  accent: "#6965db",
+  accent: "#24645e",
   accentText: "#ffffff",
-  accentMuted: "rgba(105,101,219,0.1)",
+  accentMuted: "rgba(36,100,94,0.12)",
 
   error: "#cc0000",
   errorBg: "#fff0f0",
@@ -55,8 +55,8 @@ const lightTokens: ThemeTokens = {
 };
 
 const darkTokens: ThemeTokens = {
-  bg: "#232329",
-  bgElevated: "#2c2c35",
+  bg: "#202426",
+  bgElevated: "#292f31",
   bgHover: "#363640",
   bgInput: "#1e1e24",
   border: "#3d3d4a",
@@ -66,9 +66,9 @@ const darkTokens: ThemeTokens = {
   textMuted: "#a0a0b0",
   textFaint: "#6c6c80",
 
-  accent: "#7b78ee",
+  accent: "#30776f",
   accentText: "#ffffff",
-  accentMuted: "rgba(123,120,238,0.15)",
+  accentMuted: "rgba(90,178,163,0.15)",
 
   error: "#ff6b6b",
   errorBg: "rgba(255,50,50,0.1)",

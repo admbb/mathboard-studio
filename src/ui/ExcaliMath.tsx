@@ -1,5 +1,9 @@
-import {GeoTool} from "../geo/GeoTool"
-import {Mer} from "../../Mer"
+import {lazy,Suspense} from "react"
+import Studio,{Guard} from "../../studio/Studio"
+const EquationPanel=lazy(()=>import("./EquationPanel").then(m=>({default:m.EquationPanel})))
+const GraphPanel=lazy(()=>import("./GraphPanel").then(m=>({default:m.GraphPanel})))
+const LibraryPanel=lazy(()=>import("./LibraryPanel").then(m=>({default:m.LibraryPanel})))
+const Mer=lazy(()=>import("../../Mer").then(m=>({default:m.Mer})))
 /**
  * @module ExcaliMath
  *
@@ -11,9 +15,9 @@ import {Mer} from "../../Mer"
  */
 
 import { useState, useCallback, useRef, useMemo, useEffect } from "react";
-import { EquationPanel } from "./EquationPanel";
-import { GraphPanel } from "./GraphPanel";
-import { LibraryPanel } from "./LibraryPanel";
+
+
+
 import { createImageElement } from "../core/elementFactory";
 import { getSelectedExcalimathElement } from "../core/stateBridge";
 import { restoreExcalimathFilesAsync, extractExcalimathData } from "../core/roundTrip";
@@ -93,7 +97,7 @@ export function ExcaliMath({
     const checkAndRestore = async () => {
       if (restoringRef.current) return;
 
-      const elements = excalidrawAPI.getSceneElementsIncludingDeleted();
+      const elements = excalidrawAPI.getSceneElements();
       const files = excalidrawAPI.getFiles?.() || {};
 
       // Find ExcaliMath image elements whose fileId is missing from files
@@ -133,8 +137,9 @@ export function ExcaliMath({
 
     // Check periodically for missing files (handles native open dialog)
     checkAndRestore();
-    const interval = setInterval(checkAndRestore, 1500);
-    return () => clearInterval(interval);
+    let timer
+    const off=excalidrawAPI.onChange(()=>{clearTimeout(timer);timer=setTimeout(checkAndRestore,1200)})
+    return ()=>{off?.();clearTimeout(timer)}
   }, [excalidrawAPI]);
 
   // ── Load initial data if provided ──
@@ -223,30 +228,6 @@ export function ExcaliMath({
 
   // ── Tab switching ──
 
-  const handleToggle = useCallback(() => {
-    if (isOpen) {
-      setActiveTab(null);
-      setEditingLatex(null);
-      setEditingGraphConfig(null);
-      editingElementIdRef.current = null;
-    } else {
-      const selected = getSelectedElement();
-      if (selected?.type === "equation") {
-        setEditingLatex(selected.data.latex);
-        editingElementIdRef.current = selected.data.elementId;
-        setActiveTab("equation");
-      } else if (selected?.type === "graph") {
-        try {
-          setEditingGraphConfig(JSON.parse(selected.data.config));
-          editingElementIdRef.current = selected.data.elementId;
-        } catch { /* ignore */ }
-        setActiveTab("graph");
-      } else {
-        setActiveTab(equationEnabled ? "equation" : graphEnabled ? "graph" : "library");
-      }
-    }
-  }, [isOpen, getSelectedElement, equationEnabled, graphEnabled]);
-
   const switchTab = useCallback((tab: ActiveTab) => {
     setEditingLatex(null);
     setEditingGraphConfig(null);
@@ -331,7 +312,6 @@ export function ExcaliMath({
   const [picked,setPicked]=useState(false)
   const openMer=(mode:string)=>{
     editingElementIdRef.current=null
-    setActiveTab(null)
     setMer(mode)
   }
   useEffect(()=>{
@@ -343,188 +323,31 @@ export function ExcaliMath({
     }
     const update=()=>{
       const ids=excalidrawAPI.getAppState().selectedElementIds
-      setPicked(excalidrawAPI.getSceneElements().some((e:any)=>ids[e.id]&&["image","freedraw","line","text"].includes(e.type)))
+      const map=excalidrawAPI.getSceneElementsMapIncludingDeleted()
+      setPicked(Object.keys(ids).some(id=>ids[id]&&["image","freedraw","line","text"].includes(map.get(id)?.type)))
     }
     window.addEventListener("keydown",key,true)
     update()
     const off=excalidrawAPI.onChange(update)
     return ()=>{off?.();window.removeEventListener("keydown",key,true)}
   },[geo,mer,excalidrawAPI])
-  // ── Tab definitions ──
 
-  const tabs = useMemo(() => {
-    const list: { id: ActiveTab; label: string; icon: string }[] = [];
-    if (equationEnabled) list.push({ id: "equation", label: "公式", icon: "∑" });
-    if (graphEnabled) list.push({ id: "graph", label: "函数图像", icon: "ƒ" });
-    if (libraryEnabled) list.push({ id: "library", label: "图形库", icon: "△" });
-    return list;
-  }, [equationEnabled, graphEnabled, libraryEnabled]);
-
-  return (
-    <>
-      
-      <button
-        type="button"
-        disabled={geo} onClick={handleToggle}
-        aria-label="打开或收起数学工具"
-        aria-expanded={isOpen ? "true" : "false"}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: 36,
-          height: 36,
-          border: `1px solid ${t.border}`,
-          borderRadius: 8,
-          backgroundColor: isOpen ? t.accent : t.bg,
-          color: isOpen ? t.accentText : t.accent,
-          cursor: "pointer",
-          fontSize: 18,
-          fontWeight: 700,
-          boxShadow: `0 1px 4px ${t.shadow}`,
-          transition: "all 0.15s",
-          fontFamily: "serif",
-        }}
-        title="数学工具（ExcaliMath）"
-      >
-        ∑
-      </button>
-
-      
-      <GeoTool board={excalidrawAPI} t={t} hidden={!!mer||isOpen} onActive={setGeo}/>
-      {mer&&<Mer api={excalidrawAPI} initial={mer} onClose={()=>setMer("")} onInsert={handleInsertEquation}/>}
-      {!geo&&!mer&&!isOpen&&picked&&<button title="Ctrl + Shift + M" style={{position:"absolute",right:0,top:44,width:124,padding:"9px 4px",border:0,borderRadius:8,background:"#6154ce",color:"white"}} onClick={()=>openMer("quick")}>转换为 LaTeX</button>}
-      {/* ── Sidebar ── */}
-      {isOpen && (
-        <div
-          role="dialog"
-          aria-label="数学工具"
-          style={{
-            position: "fixed",
-            top: 0,
-            right: 0,
-            bottom: 0,
-            width: "min(380px,100vw)",
-            zIndex: 1000,
-            backgroundColor: t.bg,
-            borderLeft: `1px solid ${t.border}`,
-            display: "flex",
-            flexDirection: "column",
-            boxShadow: `-4px 0 20px ${t.shadow}`,
-            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-          }}
-        >
-          {/* ── Header with tabs ── */}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              borderBottom: `1px solid ${t.border}`,
-              padding: "0 8px",
-              height: 48,
-              gap: 0,
-            }}
-          >
-            <div role="tablist" aria-label="数学工具" style={{ display: "flex", flex: 1, gap: 2 }}>
-              {tabs.map((tab) => (
-                <button
-                  type="button"
-                  key={tab.id}
-                  role="tab"
-                  aria-selected={activeTab === tab.id ? "true" : "false"}
-                  aria-controls={`excalimath-panel-${tab.id}`}
-                  onClick={() => switchTab(tab.id)}
-                  title={tab.label}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    width: "auto", padding: "0 10px",
-                    height: 40,
-                    border: "none",
-                    borderRadius: 8,
-                    backgroundColor:
-                      activeTab === tab.id ? t.accentMuted : "transparent",
-                    color:
-                      activeTab === tab.id ? t.accent : t.textMuted,
-                    cursor: "pointer",
-                    fontSize: 15,
-                    fontWeight: 600,
-                    transition: "all 0.15s",
-                    fontFamily: "serif",
-                  }}
-                >
-                  {tab.icon} {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={handleClose}
-              aria-label="关闭数学工具"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                width: 32,
-                height: 32,
-                border: "none",
-                borderRadius: 6,
-                backgroundColor: "transparent",
-                color: t.textMuted,
-                cursor: "pointer",
-                fontSize: 15,
-                transition: "color 0.15s",
-              }}
-            >
-              ×
-            </button>
-          </div>
-
-          
-          <div style={{display:"flex",gap:5,padding:"8px 10px",flexWrap:"wrap"}}>
-           {[[ "pad","手写板"],["pick","选区识别"],["file","图片识别"],["page","整页识别"]].map(([id,label])=><button key={id} onClick={()=>openMer(id)} style={{background:t.accentMuted,color:t.accent,border:0,borderRadius:6,padding:"7px",fontSize:13,flex:1,whiteSpace:"nowrap"}}>{label}</button>)}
-          </div>
-          {/* ── Panel content ── */}
-          <div
-            role="tabpanel"
-            id={`excalimath-panel-${activeTab}`}
-            style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}
-          >
-            {activeTab === "equation" && equationEnabled && (
-              <EquationPanel
-                visible={true}
-                onInsert={handleInsertEquation}
-                editingLatex={editingLatex}
-                onClose={handleClose}
-                isDark={isDark}
-              />
-            )}
-            {activeTab === "graph" && graphEnabled && (
-              <GraphPanel
-                visible={true}
-                onInsert={handleInsertGraph}
-                editingConfig={editingGraphConfig}
-                onClose={handleClose}
-                isDark={isDark}
-              />
-            )}
-            {activeTab === "library" && libraryEnabled && (
-              <LibraryPanel api={excalidrawAPI}
-                visible={true}
-                onInsert={handleInsertShape}
-                onClose={handleClose}
-                isDark={isDark}
-              />
-            )}
-          </div>
+  const [view,changeView]=useState('visual')
+  return <>
+    <Studio api={excalidrawAPI} {...{t,activeTab,switchTab,handleClose,mer,openMer,picked,geo,setGeo}}>
+    {(panel,close)=><div role="tabpanel" id={'excalimath-panel-'+activeTab}>
+      {activeTab==="equation"&&equationEnabled&&<>
+        <div className="mb-edit-tabs">
+        <button aria-pressed={view==="visual"} onClick={()=>changeView("visual")}>可视化</button>
+        <button aria-pressed={view==="source"} onClick={()=>changeView("source")}>LaTeX 源码</button>
+        <button onClick={()=>openMer("pad")}>手写识别</button>
         </div>
-      )}
-    </>
-  );
+        <EquationPanel sourceOnly={view==="source"} visible onInsert={handleInsertEquation} editingLatex={editingLatex} onClose={close} isDark={isDark}/>
+      </>}
+      {activeTab==="graph"&&graphEnabled&&<GraphPanel visible onInsert={handleInsertGraph} editingConfig={editingGraphConfig} onClose={close} isDark={isDark}/>}
+      {activeTab==="library"&&libraryEnabled&&<LibraryPanel initialMode={panel==="lab"?"实验":"教学"} api={excalidrawAPI} visible onInsert={handleInsertShape} onClose={close} isDark={isDark}/>}
+    </div>}
+    </Studio>
+    {mer&&<Guard close={()=>setMer("")}><Suspense fallback={<div className="mb-loading">正在加载识别工具…</div>}><Mer api={excalidrawAPI} initial={mer} onClose={()=>setMer("")} onInsert={handleInsertEquation}/></Suspense></Guard>}
+  </>
 }
-
-
-
-

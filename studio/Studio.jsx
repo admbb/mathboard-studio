@@ -1,0 +1,163 @@
+import React,{useState,useEffect,useLayoutEffect,useRef} from 'react'
+import {Pencil,MousePointer2,Hand,Square,Diamond,Circle,MoveUpRight,Minus,Type,Image, Eraser,PenTool,Settings2,FolderOpen,Sigma,ChartSpline,Shapes,ScanLine,FlaskConical,SlidersHorizontal,Presentation,NotebookPen,SquareFunction,CheckCheck,PanelRight,PanelLeft,Sun,Moon,Monitor,Maximize2,Minimize2,X,Pin,PinOff,ChevronUp,ChevronDown,Users,Download,FileImage,Keyboard,Search,Clock3,Focus,ChevronRight,Plus,Check,Undo2,Redo2,Menu,LayoutGrid} from 'lucide-react'
+import {GeoTool} from '../src/geo/GeoTool'
+import './tokens.css'
+import './work.css'
+const list={selection:[MousePointer2,'选择','V'],hand:[Hand,'平移','H'],freedraw:[Pencil,'书写','P'],eraser:[Eraser,'橡皮','E'],line:[Minus,'线段','L'],arrow:[MoveUpRight,'箭头','A'],rectangle:[Square,'矩形','R'],ellipse:[Circle,'椭圆','O'],diamond:[Diamond,'菱形','D'],text:[Type,'文字','T'],image:[Image,'图片','9']}
+const presets=[
+ ['自由书写',NotebookPen,'selection hand freedraw eraser rectangle ellipse arrow text'],
+ ['数学研究',SquareFunction,'selection line ellipse rectangle arrow text freedraw eraser'],
+ ['课堂教学',Presentation,'hand selection freedraw eraser arrow text'],
+ ['作业批改',CheckCheck,'selection freedraw eraser text arrow image']]
+const panels={docs:[FolderOpen,'文档'],tools:[PenTool,'工具'],equation:[Sigma,'公式'],graph:[ChartSpline,'函数'],library:[Shapes,'素材'],lab:[FlaskConical,'实验'],settings:[Settings2,'设置'],review:[CheckCheck,'批改']}
+const read=(k,v)=>{try{return JSON.parse(localStorage.getItem('mbs.'+k))??v}catch{return v}}
+function usePref(key,init){const [v,set]=useState(()=>read(key,init));useEffect(()=>{try{localStorage.setItem('mbs.'+key,JSON.stringify(v))}catch{}},[key,v]);return [v,set]}
+function Btn({i:I,label,title=label,only=false,active,children,...rest}){return <button className={'mb-btn '+(only?'square':'')} title={title} aria-label={label} aria-pressed={active} type="button" {...rest}>{I&&<I size={19}/>}{!only&&label}{children}</button>}
+function Grip({edge,change}){
+ function move(e){if(!e.currentTarget.hasPointerCapture(e.pointerId))return
+ change(edge==='bottom'?innerHeight-e.clientY:edge==='right'?innerWidth-e.clientX:e.clientX-parseFloat(getComputedStyle(document.body).getPropertyValue('--rail')))}
+ return <div className={'grip '+edge} role="separator" aria-label="拖动调整面板" onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={move}/>
+}
+const native=sel=>document.querySelector('#root '+sel)
+function menu(id){
+ const hit=()=>native('[data-testid="'+id+'"]')
+ if(hit())return hit().click()
+ native('.main-menu-trigger')?.click()
+ requestAnimationFrame(()=>{const e=hit();if(e)e.click()})
+}
+function tool(api,id){
+ const radio=native('[data-testid="toolbar-'+id+'"]')
+ if(radio)radio.click();else api.setActiveTool({type:id})
+}
+function clamp(n,min,max){return Math.min(max,Math.max(n,min))}
+export class Guard extends React.Component{
+ state={fail:false}
+ static getDerivedStateFromError(){return {fail:true}}
+ render(){return this.state.fail?<div className="mb-body" role="alert">组件未能加载。请先保存画稿，刷新后重试。<Btn label="关闭" onClick={this.props.close}/></div>:this.props.children}
+}
+export default function Studio({api,t,activeTab,switchTab,handleClose,mer,openMer,picked,geo,setGeo,children}){
+ const [mode,M]=usePref('mode',0),[layouts,L]=usePref('layout',{}),[recent,H]=usePref('recent',[]),[order,O]=usePref('pins',{}),[theme,T]=usePref('theme','system'),[lefty,Y]=usePref('lefty',false),[rail,R]=usePref('rail',true)
+ const defaultPanels=['','equation','','review']
+ const layout=layouts[mode]||{},panel=layout.panel??defaultPanels[mode]
+ const update=patch=>L(v=>({...v,[mode]:{...v[mode],...patch}}))
+ const [size,S]=useState([innerWidth,innerHeight]),[focus,F]=useState(false),[info,I]=useState({}),[expand,A]=useState(false)
+ const [width,height]=size,compact=width<=1050||height<580,small=width<690,side=lefty&&compact
+ const pins=order[mode]||presets[mode][2].split(' ')
+ const setPins=p=>O({...order,[mode]:p})
+ const open=id=>{if(mer||geo)return;update({panel:id===panel?'':id});A(false)}
+ const close=()=>{handleClose();update({panel:''})}
+ const show=panel&&!focus&&!geo
+ const nativeProps=!!info.props&&layout.props!==false&&!compact&&!focus&&!geo
+ const rw=nativeProps?clamp(layout.right||232,216,Math.min(340,width*.25)):0
+ const lw=show&&!compact?clamp(layout.width||370,320,Math.min(540,width-540)):0
+ const bh=clamp(layout.height||height*.64,200,height-100)
+ const pad=compact?0:focus||geo?0:rail?70:0
+ const tools=info.tool||'selection',panelKey=panel==='lab'?'library':panel
+ useEffect(()=>{if(['library','equation','graph'].includes(panelKey))switchTab(panelKey);else handleClose()},[panel,mode])
+ useEffect(()=>{
+ const mq=matchMedia('(prefers-color-scheme: dark)')
+ function apply(){
+ const color=theme==='system'?mq.matches?'dark':'light':theme
+ if(api.getAppState().theme!==color)api.updateScene({appState:{theme:color}})
+ document.body.dataset.night=String(color==='dark')
+ }
+ apply();mq.addEventListener('change',apply);return()=>mq.removeEventListener('change',apply)
+ },[theme])
+ useEffect(()=>{
+ let prev='',lastTool='',frame
+ const resize=()=>S([innerWidth,innerHeight]);window.addEventListener('resize',resize)
+ function sync(){
+ const s=api.getAppState(),tool=s.activeTool.type,count=api.getSceneElements().length
+ const sel=Object.keys(s.selectedElementIds).length
+ const props=!!native('.App-menu__left')
+ const key=[tool,count,sel,props,s.collaborators?.size,s.theme,s.name,s.viewModeEnabled,s.zenModeEnabled].join(':')
+ if(key===prev)return
+ prev=key;document.body.dataset.night=String(s.theme==='dark')
+ I({tool,count,sel,props,peers:s.collaborators?.size||0,name:s.name,view:s.viewModeEnabled,zen:s.zenModeEnabled})
+ if(lastTool!==tool&&list[tool]){lastTool=tool;H(old=>[tool,...old.filter(k=>k!==tool)].slice(0,5))}
+ }
+ const schedule=()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=0;sync()})}
+ const off=api.onChange(schedule)
+ const obs=new MutationObserver(schedule);obs.observe(native('.excalidraw')||document.querySelector('#root'),{subtree:true,childList:true})
+ sync();return()=>{off?.();obs.disconnect();cancelAnimationFrame(frame);window.removeEventListener('resize',resize)}
+ },[api])
+ useEffect(()=>{
+ let timer,id,x,y
+ const stop=e=>{if(e?.type!=="pointermove"||Math.hypot(x-e.clientX,y-e.clientY)>9)clearTimeout(timer)}
+ const down=e=>{
+ const input=e.target.closest?.('.ToolIcon')?.querySelector('input[data-testid^=toolbar-]')
+ if(!input)return
+ x=e.clientX;y=e.clientY;id=input.dataset.testid.slice(8)
+ if(list[id])timer=setTimeout(()=>{update({panel:'tools'});A(true)},520)
+ }
+ const key=e=>{
+ if(e.target.closest?.('input,textarea,[contenteditable=true]')||mer||geo)return
+ if(e.key==='Escape'&&focus){F(false);return}
+ if(e.key==='Escape'&&panel&&!native('.Modal,.dropdown-menu,.context-menu'))close()
+ if(e.altKey&&!e.ctrlKey&&['1','2','3','4'].includes(e.key)){e.preventDefault();M(+e.key-1);F(false)}
+ }
+ document.addEventListener('pointerdown',down,true);window.addEventListener('keydown',key,true)
+ const ends=['pointercancel','pointerup','pointermove'];ends.forEach(k=>document.addEventListener(k,stop,true))
+ return()=>{stop();window.removeEventListener('keydown',key,true);document.removeEventListener('pointerdown',down,true);ends.forEach(k=>document.removeEventListener(k,stop,true))}
+ },[mode,mer,geo,focus,panel])
+ useLayoutEffect(()=>{
+ const b=document.body
+ b.classList.add('mb');b.dataset.compact=String(compact);b.dataset.focus=String(focus);b.dataset.side=String(side);b.dataset.props=String(nativeProps);b.dataset.geo=String(geo)
+ for(const [n,v] of Object.entries({rail:pad,lw,rw,reserved:Math.max(0,Math.min(rw,width-pad-lw-1200)),bh,top:focus||geo?0:small?48:56,bottom:focus||geo?0:compact?52:28}))b.style.setProperty('--'+n,v+'px')
+ requestAnimationFrame(()=>api.refresh())
+ },[width,pad,lw,rw,bh,compact,side,focus,geo,small,nativeProps])
+ const nav=id=>{const [Icon,label]=panels[id];return <Btn key={id} i={Icon} label={label} active={panel===id} onClick={()=>open(id)}/>}
+ const ink=(color,kind='freedraw')=>{api.updateScene({appState:{currentItemStrokeColor:color}});tool(api,kind);if(compact)close()}
+ const panelTitle=panels[panel]?.[1]
+ const [shape,shortcut]=list[tools]?.slice(1)||['绘图','']
+ const toolbar=pins.includes(tools)||!list[tools]?pins:[...pins,tools]
+ const name=info.name?.replace(/^无标题-\d{4}-\d\d-\d\d-\d{4}$/,'未命名白板')||'未命名白板'
+ const collab=()=>{if(native('.collab-button'))native('.collab-button').click();else menu('collab-button')}
+ return <>
+ <style>{!small&&width-lw-rw-pad>700?Object.keys(list).map(k=>'body.mb #root .App-toolbar label:has([data-testid="toolbar-'+k+'"]){'+(toolbar.includes(k)?'order:'+toolbar.indexOf(k):'display:none!important')+'}').join(''):''}</style>
+ {!geo&&!focus&&<header className="mb-head">
+ <div className="mb-brand"><Btn only label={rail?'收起导航':'展开导航'} i={PanelLeft} onClick={()=>R(!rail)}/><div className="mb-logo"><svg viewBox="0 0 32 32" width="31" height="31" fill="none"><rect width="32" height="32" rx="9" fill="#24645e"/><path d="M6 23 11 9l5 11 5-11 5 14" stroke="white" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/><circle cx="21" cy="9" r="2.6" fill="#b9e2ce"/></svg><b>MathBoard <span>Studio</span></b></div></div>
+ <div className="mb-modes">{presets.map(([label,Icon],i)=><Btn key={i} label={label} title={label+' · Alt + '+(i+1)} i={Icon} active={i===mode} onClick={()=>M(i)}/>)}</div>
+ <select className="mb-modeSelect" aria-label="工作模式" value={mode} onChange={e=>M(+e.target.value)}>{presets.map(([n],i)=><option key={i} value={i}>{n}</option>)}</select>
+ <div className="mb-actions"><Btn i={Focus} only label="专注画布" onClick={()=>F(true)}/><Btn i={PanelRight} only label="属性面板" active={nativeProps} onClick={()=>{if(!compact&&info.props)update({props:!nativeProps});else open('tools')}}/><Btn label="实时协作" title="实时协作..." i={Users} onClick={collab} only={small}/></div>
+ </header>}
+
+ {info.count===0&&!info.peers&&!info.view&&!focus&&!geo&&!show&&!mer&&tools==='selection'&&height>540&&<section className="mb-start">
+ <svg viewBox="0 0 220 112" width="204" fill="none" aria-hidden="true">
+ <g stroke="currentColor" opacity=".36"><path d="M16 78H202l-5-4m5 4-5 4M79 106V7l-4 5m4-5 4 5"/><path d="M46 78V35h115v43M103 92V35" strokeDasharray="3 4"/></g>
+ <path d="M36 14Q103 171 171 14" stroke="var(--accent)" strokeWidth="2.8" strokeLinecap="round"/>
+ <path d="M18 88 192 24" stroke="currentColor" strokeWidth="1.6"/>
+ <g fill="var(--accent)" stroke="var(--paper)" strokeWidth="2"><circle cx="65" cy="71" r="5"/><circle cx="160" cy="36" r="5"/></g>
+ </svg>
+ <h2>从空白画布开始</h2><div><Btn label="自由落笔" i={Pencil} onClick={()=>tool(api,'freedraw')}/><Btn label="写公式" i={Sigma} onClick={()=>open('equation')}/><Btn label="打开文件" i={FolderOpen} onClick={()=>menu('load-button')}/></div>
+ </section>}
+ {focus&&<div className="mb-exit"><Btn label="退出专注" i={Minimize2} onClick={()=>F(false)}/></div>}
+ <nav className="mb-rail" aria-label="数学教学工具" hidden={!geo&&(focus||(!compact&&!rail))}>
+ {nav('docs')}{nav('tools')}<hr/>{nav('equation')}{nav('graph')}
+ <GeoTool board={api} t={t} hidden={!!mer} onActive={setGeo}/>
+ <Btn i={ScanLine} label={picked?"转公式":"识别"} title="手写板 · Ctrl + Shift + M 识别选区" onClick={()=>openMer(picked?'quick':'pad')}/>
+ {nav('library')}{nav('lab')}{mode===3&&nav('review')}<div className="mb-space"/>{nav('settings')}
+ </nav>
+ {!geo&&!focus&&!compact&&<footer className="mb-foot"><span>{name}</span><span>{info.count||0} 个元素{info.sel?' · 已选 '+info.sel:''}</span><span className="mb-space"/><span>{info.view?'只读':shape}{shortcut?'  ·  '+shortcut:''}</span><span>{location.hash.startsWith('#room=')?'协作房间 · '+info.peers+' 人':'本机白板'}</span></footer>}
+ {nativeProps&&<><Grip edge="right" change={right=>update({right})}/><div className="mb-proptitle">属性<Btn only i={X} label="收起属性" onClick={()=>update({props:false})}/></div></>}
+ {show&&<aside className="mb-pane" key={panel} aria-label={panelTitle}>
+ <Grip edge={compact?'bottom':'left'} change={v=>update(compact?{height:v}:{width:v})}/>
+ <div className="mb-title"><b>{({equation:'公式编辑器',graph:'函数绘图',library:'教学素材',lab:'数学实验室',tools:'绘图工具',docs:'文档与导出',settings:'工作台设置',review:'作业批改'})[panel]}</b><Btn only i={X} label="关闭面板" onClick={close}/></div>
+ <Guard close={close}><React.Suspense fallback={<div className="mb-body" role="status">正在加载{panelTitle}…</div>}>
+ {['equation','graph','library'].includes(panelKey)&&activeTab===panelKey?children(panel,close):<div className="mb-body">
+ {panel==='docs'&&<><h3>{name}</h3>{[['load-button','打开白板',FolderOpen],['json-export-button','保存白板文件',Download],['image-export-button','导出图片',FileImage],['search-menu-button','查找画布内容',Search],['command-palette-button','命令面板',Keyboard]].map(([id,label,icon])=><Btn key={id} label={label} i={icon} onClick={()=>{close();menu(id)}}/>)}<h4>文档范围</h4><p>当前使用单张无限画布。请保存为 .excalidraw 文件以继续编辑。多页管理和 PDF 直接导入、导出暂未提供。</p></>}
+ {panel==='tools'&&<><h4>最近使用</h4><div className="mb-line">{recent.map(k=>list[k]&&<Btn key={k} only i={list[k][0]} label={list[k][1]} onClick={()=>tool(api,k)}/>)}</div>
+ <h4>常用工具 · {presets[mode][0]}</h4><p>点图钉固定，箭头调整顺序。空间不足时使用原生紧凑工具栏。</p>
+ {[...pins,...Object.keys(list).filter(k=>!pins.includes(k))].map((k,j)=>{const [icon,label,key]=list[k],on=pins.includes(k)
+ const move=d=>{const p=pins.slice();p.splice(j,1);p.splice(j+d,0,k);setPins(p)}
+ return <div key={k} className="mb-line"><Btn i={icon} label={label} title={label+' · '+key} active={tools===k} onClick={()=>{tool(api,k);if(compact)close()}}/><kbd>{key}</kbd><div className="mb-space"/>{on&&<><Btn i={ChevronUp} only label={'前移'+label} disabled={!j} onClick={()=>move(-1)}/><Btn i={ChevronDown} only label={'后移'+label} disabled={j===pins.length-1} onClick={()=>move(1)}/></>}<Btn i={on?Pin:PinOff} only label={(on?'取消固定':'固定')+label} active={on} onClick={()=>setPins(on?pins.filter(v=>v!==k):[...pins,k])}/></div>})}
+ <Btn label="恢复模式默认排序" onClick={()=>setPins(presets[mode][2].split(' '))}/></>}
+ {panel==='review'&&<><h4>批注笔</h4>{[['#bf3737','红笔订正'],['#217350','绿笔点评'],['#284f96','蓝笔示范']].map(([color,label])=><Btn key={color} i={Pencil} label={label} style={{color}} onClick={()=>ink(color)}/>)}<Btn i={Type} label="文字评语" onClick={()=>ink('#bf3737','text')}/><Btn i={Image} label="插入作业图片" onClick={()=>{tool(api,'image');if(compact)close()}}/><p>直接在当前白板批注，完成后可从文档面板导出图片。此模式不包含收作业和自动评分。</p></>}
+ {panel==='settings'&&<><h4>外观</h4><div className="mb-line">{[['light','浅色',Sun],['dark','深色',Moon],['system','系统',Monitor]].map(([id,label,i])=><Btn key={id} i={i} label={label} active={theme===id} onClick={()=>{T(id);api.updateScene({appState:{theme:id==='system'?matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light':id}})}}/>)}</div><h4>触控习惯</h4><div className="mb-line"><Btn label="右手书写" active={!lefty} onClick={()=>Y(false)}/><Btn label="左手书写" active={lefty} onClick={()=>Y(true)}/></div><p>平板工具顺序随惯用手调整。双指缩放和平移由画布处理。</p><h4>快捷键</h4><p>Alt + 1 至 4　切换工作模式<br/>Ctrl + Shift + M　识别选区<br/>Esc　关闭面板或退出专注</p><Btn label="重置当前模式布局" onClick={()=>{L({...layouts,[mode]:{}});setPins(presets[mode][2].split(' '));R(true)}}/></>}
+ </div>}
+ </React.Suspense></Guard>
+ </aside>}
+ </>
+}
+
+

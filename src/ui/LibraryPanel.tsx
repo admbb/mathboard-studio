@@ -51,7 +51,7 @@ function save(k,v,set){localStorage.setItem('ml.'+k,JSON.stringify(v));set(v)}
 const sources=['教学','官方','原有','我的','收藏','最近','实验']
 export function LibraryPanel(props){
  const {api}=props
- const [packs,P]=useState([]),[mode,M]=useState('教学'),[custom,Z]=useState([]),[fav,F]=useState(()=>read('fav')),[recent,H]=useState(()=>read('recent'))
+ const [packs,P]=useState([]),[mode,M]=useState(props.initialMode||'教学'),[custom,Z]=useState([]),[fav,F]=useState(()=>read('fav')),[recent,H]=useState(()=>read('recent'))
  const [topic,V]=useState('')
  const [q,Q]=useState(''),[cat,C]=useState(''),[stage,S]=useState(''),[type,Y]=useState(''),[count,N]=useState(32),[msg,B]=useState('')
  useEffect(()=>{fetchPacks().then(P).catch(()=>B('素材解压失败，请使用新版浏览器'));store().then(Z).catch(()=>B('无法读取个人库'))},[])

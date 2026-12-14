@@ -18,6 +18,7 @@ import katex from "katex";
 import { getTheme } from "./theme";
 
 export interface EquationPanelProps {
+  sourceOnly?: boolean;
   onInsert: (latex: string, svg: string, width: number, height: number) => void;
   editingLatex?: string | null;
   onClose: () => void;
@@ -103,7 +104,7 @@ const toolbarGroups: { name: string; buttons: ToolbarButton[] }[] = [
   {
     name: "排版与标记",
     buttons: [
-      { label: "\\begin{cases}", isKatex: false, template: "\\begin{cases} ◻ \\\\ ◻ \\end{cases}", title: "分段函数" },
+      { label: "分段", isKatex: false, template: "\\begin{cases} ◻ \\\\ ◻ \\end{cases}", title: "分段函数" },
       { label: "矩阵", isKatex: false, template: "\\begin{pmatrix} ◻ & ◻ \\\\ ◻ & ◻ \\end{pmatrix}", title: "二阶矩阵" },
       { label: "\\vec{v}", isKatex: true, template: "\\vec{◻}", title: "向量" },
       { label: "\\hat{x}", isKatex: true, template: "\\hat{◻}", title: "尖帽符号" },
@@ -114,6 +115,7 @@ const toolbarGroups: { name: string; buttons: ToolbarButton[] }[] = [
 ];
 
 export function EquationPanel({
+  sourceOnly,
   onInsert,
   editingLatex,
   onClose,
@@ -288,7 +290,7 @@ export function EquationPanel({
         }}>
           {/* ── Visual Toolbar ── */}
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            {toolbarGroups.map((group) => (
+            {!sourceOnly&&toolbarGroups.map((group) => (
               <div key={group.name}>
                 <div style={{ fontSize: 10, color: t.textFaint, marginBottom: 3, textTransform: "uppercase", letterSpacing: "0.5px" }}>
                   {group.name}

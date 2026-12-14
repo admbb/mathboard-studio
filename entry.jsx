@@ -3,7 +3,7 @@ import {ExcaliMath} from './src/ui/ExcaliMath'
 import 'katex/dist/katex.min.css'
 const host=document.createElement('div')
 host.id='excalimath'
-host.style.cssText='position:fixed;right:16px;top:76px;z-index:12'
+document.title='MathBoard Studio'
 document.body.append(host)
 const root=createRoot(host)
 for(const ev of ['keydown','keyup','keypress','paste','copy','cut','wheel'])host.addEventListener(ev,e=>e.stopPropagation())
@@ -16,3 +16,4 @@ setInterval(()=>{
  prev=api;theme=next;root.render(<ExcaliMath excalidrawAPI={api} theme={theme}/>)
  }
 },350)
+
