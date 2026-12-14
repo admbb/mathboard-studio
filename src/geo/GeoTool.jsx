@@ -133,7 +133,7 @@ function Editor({board,t,item,close}){
  <button className="grow" disabled={disabled} onClick={()=>ask({format:'png'})}>{target?'更新':'插入'} PNG</button>
  <button className="hot" disabled={disabled} onClick={()=>ask({format:'svg'})}>{target?'更新':'插入'} SVG</button>
  </div>
- <div className="gg-foot"><span>{busy?'正在处理…':ready?(config.local?'本机运行包':'官方 CDN')+' · '+version+' · 随图保存构造':'按需加载'}</span><a target="_blank" rel="noreferrer" href="https://www.geogebra.org/">Made with GeoGebra®</a><a target="_blank" rel="noreferrer" href="https://www.geogebra.org/license">非商业授权说明</a></div>
+ <div className="gg-foot"><span>{busy?'正在处理…':ready?(config.local?'本机运行包':'官方 CDN')+' · '+version+' · 随图保存构造':'按需加载'}</span><a target="_blank" rel="noreferrer" href="https://www.geogebra.org/">© GeoGebra® GmbH</a><a target="_blank" rel="noreferrer" href="https://www.geogebra.org/license">非商业授权说明</a></div>
  </div></div>
  return win?createPortal(view,win.document.body):view
 }

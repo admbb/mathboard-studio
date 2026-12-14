@@ -1,14 +1,21 @@
-import {lazy,Suspense} from "react"
-import Studio,{Guard} from "../../studio/Studio"
-const EquationPanel=lazy(()=>import("./EquationPanel").then(m=>({default:m.EquationPanel})))
-const GraphPanel=lazy(()=>import("./GraphPanel").then(m=>({default:m.GraphPanel})))
-const LibraryPanel=lazy(()=>import("./LibraryPanel").then(m=>({default:m.LibraryPanel})))
-const Mer=lazy(()=>import("../../Mer").then(m=>({default:m.Mer})))
+import { freePosition } from "../../studio/position";
+import { lazy, Suspense } from "react";
+import Studio, { Guard } from "../../studio/Studio";
+const EquationPanel = lazy(() =>
+  import("./EquationPanel").then((m) => ({ default: m.EquationPanel })),
+);
+const GraphPanel = lazy(() =>
+  import("./GraphPanel").then((m) => ({ default: m.GraphPanel })),
+);
+const LibraryPanel = lazy(() =>
+  import("./LibraryPanel").then((m) => ({ default: m.LibraryPanel })),
+);
+const Mer = lazy(() => import("../../Mer").then((m) => ({ default: m.Mer })));
 /**
  * @module ExcaliMath
  *
  * Main wrapper component for the ExcaliMath plugin. Provides:
- * - Single toolbar icon that toggles a sidebar with tabbed navigation
+ * - Studio workspace with desktop panels and a compact touch drawer
  * - Theme-aware rendering (reads Excalidraw's light/dark mode)
  * - Clean component API: theme, initialData, onSave, enabledPlugins
  * - Round-trip fidelity: restores equations/graphs from saved files
@@ -16,11 +23,9 @@ const Mer=lazy(()=>import("../../Mer").then(m=>({default:m.Mer})))
 
 import { useState, useCallback, useRef, useMemo, useEffect } from "react";
 
-
-
 import { createImageElement } from "../core/elementFactory";
 import { getSelectedExcalimathElement } from "../core/stateBridge";
-import { restoreExcalimathFilesAsync, extractExcalimathData } from "../core/roundTrip";
+import { restoreExcalimathFilesAsync } from "../core/roundTrip";
 import { shapeToExcalidrawElements } from "../plugins/geometry/registry";
 import { getTheme } from "./theme";
 import type { ExcalimathMetadata } from "../core/types";
@@ -68,15 +73,14 @@ export function ExcaliMath({
 }: ExcaliMathProps) {
   const [activeTab, setActiveTab] = useState<ActiveTab>(null);
   const [editingLatex, setEditingLatex] = useState<string | null>(null);
-  const [editingGraphConfig, setEditingGraphConfig] = useState<GraphConfig | null>(null);
+  const [editingGraphConfig, setEditingGraphConfig] =
+    useState<GraphConfig | null>(null);
   const editingElementIdRef = useRef<string | null>(null);
-  const restoredRef = useRef(false);
 
   // ── Theme resolution ──
   const excalidrawTheme = excalidrawAPI?.getAppState?.()?.theme;
-  const isDark = theme === "auto"
-    ? excalidrawTheme === "dark"
-    : theme === "dark";
+  const isDark =
+    theme === "auto" ? excalidrawTheme === "dark" : theme === "dark";
   const t = useMemo(() => getTheme(isDark), [isDark]);
 
   const equationEnabled = enabledPlugins.includes("equation");
@@ -137,9 +141,15 @@ export function ExcaliMath({
 
     // Check periodically for missing files (handles native open dialog)
     checkAndRestore();
-    let timer
-    const off=excalidrawAPI.onChange(()=>{clearTimeout(timer);timer=setTimeout(checkAndRestore,1200)})
-    return ()=>{off?.();clearTimeout(timer)}
+    let timer;
+    const off = excalidrawAPI.onChange(() => {
+      clearTimeout(timer);
+      timer = setTimeout(checkAndRestore, 1200);
+    });
+    return () => {
+      off?.();
+      clearTimeout(timer);
+    };
   }, [excalidrawAPI]);
 
   // ── Load initial data if provided ──
@@ -176,45 +186,69 @@ export function ExcaliMath({
   }, [excalidrawAPI]);
 
   const upsertElement = useCallback(
-    (svg: string, width: number, height: number, metadata: ExcalimathMetadata) => {
+    (
+      svg: string,
+      width: number,
+      height: number,
+      metadata: ExcalimathMetadata,
+    ) => {
       if (!excalidrawAPI) return;
 
       if (editingElementIdRef.current) {
         const elements = excalidrawAPI.getSceneElementsIncludingDeleted();
         const existing = elements.find(
-          (el: any) => el.id === editingElementIdRef.current
+          (el: any) => el.id === editingElementIdRef.current,
         );
         const x = existing?.x ?? 100;
         const y = existing?.y ?? 100;
 
         const { element, fileEntry, fileId } = createImageElement({
-          svg, width, height, metadata, x, y,
+          svg,
+          width,
+          height,
+          metadata,
+          x,
+          y,
         });
 
         knownFileIdsRef.current.add(fileId);
         excalidrawAPI.addFiles([fileEntry]);
         const updatedElements = elements.map((el: any) =>
           el.id === editingElementIdRef.current
-            ? { ...element, id: el.id, index:el.index, version:el.version+1, groupIds:el.groupIds, angle:el.angle }
-            : el
+            ? {
+                ...element,
+                id: el.id,
+                index: el.index,
+                version: el.version + 1,
+                groupIds: el.groupIds,
+                angle: el.angle,
+              }
+            : el,
         );
         excalidrawAPI.updateScene({ elements: updatedElements });
       } else {
         const appState = excalidrawAPI.getAppState();
         const centerX =
-          (appState.scrollX * -appState.zoom.value + appState.width / 2) / appState.zoom.value -
+          (appState.scrollX * -appState.zoom.value + appState.width / 2) /
+            appState.zoom.value -
           width / 2;
         const centerY =
-          (appState.scrollY * -appState.zoom.value + appState.height / 2) / appState.zoom.value -
+          (appState.scrollY * -appState.zoom.value + appState.height / 2) /
+            appState.zoom.value -
           height / 2;
 
         const { element, fileEntry, fileId } = createImageElement({
-          svg, width, height, metadata, x: centerX, y: centerY,
+          svg,
+          width,
+          height,
+          metadata,
+          ...freePosition(excalidrawAPI, centerX, centerY, width, height),
         });
 
         knownFileIdsRef.current.add(fileId);
         excalidrawAPI.addFiles([fileEntry]);
-        const currentElements = excalidrawAPI.getSceneElementsIncludingDeleted();
+        const currentElements =
+          excalidrawAPI.getSceneElementsIncludingDeleted();
         excalidrawAPI.updateScene({
           elements: [...currentElements, element],
         });
@@ -223,34 +257,39 @@ export function ExcaliMath({
       editingElementIdRef.current = null;
       emitSave();
     },
-    [excalidrawAPI, emitSave]
+    [excalidrawAPI, emitSave],
   );
 
   // ── Tab switching ──
 
-  const switchTab = useCallback((tab: ActiveTab) => {
-    setEditingLatex(null);
-    setEditingGraphConfig(null);
-    editingElementIdRef.current = null;
+  const switchTab = useCallback(
+    (tab: ActiveTab) => {
+      setEditingLatex(null);
+      setEditingGraphConfig(null);
+      editingElementIdRef.current = null;
 
-    if (tab === "equation") {
-      const selected = getSelectedElement();
-      if (selected?.type === "equation") {
-        setEditingLatex(selected.data.latex);
-        editingElementIdRef.current = selected.data.elementId;
-      }
-    } else if (tab === "graph") {
-      const selected = getSelectedElement();
-      if (selected?.type === "graph") {
-        try {
-          setEditingGraphConfig(JSON.parse(selected.data.config));
+      if (tab === "equation") {
+        const selected = getSelectedElement();
+        if (selected?.type === "equation") {
+          setEditingLatex(selected.data.latex);
           editingElementIdRef.current = selected.data.elementId;
-        } catch { /* ignore */ }
+        }
+      } else if (tab === "graph") {
+        const selected = getSelectedElement();
+        if (selected?.type === "graph") {
+          try {
+            setEditingGraphConfig(JSON.parse(selected.data.config));
+            editingElementIdRef.current = selected.data.elementId;
+          } catch {
+            /* ignore */
+          }
+        }
       }
-    }
 
-    setActiveTab(tab);
-  }, [getSelectedElement]);
+      setActiveTab(tab);
+    },
+    [getSelectedElement],
+  );
 
   // ── Insert handlers ──
 
@@ -263,7 +302,7 @@ export function ExcaliMath({
       });
       setEditingLatex(null);
     },
-    [upsertElement]
+    [upsertElement],
   );
 
   const handleInsertGraph = useCallback(
@@ -275,7 +314,7 @@ export function ExcaliMath({
       });
       setEditingGraphConfig(null);
     },
-    [upsertElement]
+    [upsertElement],
   );
 
   const handleInsertShape = useCallback(
@@ -283,11 +322,17 @@ export function ExcaliMath({
       if (!excalidrawAPI) return;
       const appState = excalidrawAPI.getAppState();
       const centerX =
-        (appState.scrollX * -appState.zoom.value + appState.width / 2) / appState.zoom.value;
+        (appState.scrollX * -appState.zoom.value + appState.width / 2) /
+        appState.zoom.value;
       const centerY =
-        (appState.scrollY * -appState.zoom.value + appState.height / 2) / appState.zoom.value;
+        (appState.scrollY * -appState.zoom.value + appState.height / 2) /
+        appState.zoom.value;
 
-      const result = shapeToExcalidrawElements(shape, centerX - 50, centerY - 50);
+      const result = shapeToExcalidrawElements(
+        shape,
+        centerX - 50,
+        centerY - 50,
+      );
       if (result.files.length > 0) {
         excalidrawAPI.addFiles(result.files);
       }
@@ -297,7 +342,7 @@ export function ExcaliMath({
       });
       emitSave();
     },
-    [excalidrawAPI, emitSave]
+    [excalidrawAPI, emitSave],
   );
 
   const handleClose = useCallback(() => {
@@ -307,47 +352,137 @@ export function ExcaliMath({
     editingElementIdRef.current = null;
   }, []);
 
-
-  const [geo,setGeo]=useState(false); const [mer,setMer]=useState("")
-  const [picked,setPicked]=useState(false)
-  const openMer=(mode:string)=>{
-    editingElementIdRef.current=null
-    setMer(mode)
-  }
-  useEffect(()=>{
-    const key=(e:KeyboardEvent)=>{
-      if(e.ctrlKey&&e.shiftKey&&e.code==="KeyM"&&!e.altKey&&!mer&&!geo){
-        e.preventDefault();e.stopImmediatePropagation()
-        openMer("quick")
+  const [geo, setGeo] = useState(false);
+  const [mer, setMer] = useState("");
+  const [picked, setPicked] = useState(false);
+  const openMer = (mode: string) => {
+    setMer(mode);
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (
+        e.ctrlKey &&
+        e.shiftKey &&
+        e.code === "KeyM" &&
+        !e.altKey &&
+        !mer &&
+        !geo
+      ) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        openMer("quick");
       }
-    }
-    const update=()=>{
-      const ids=excalidrawAPI.getAppState().selectedElementIds
-      const map=excalidrawAPI.getSceneElementsMapIncludingDeleted()
-      setPicked(Object.keys(ids).some(id=>ids[id]&&["image","freedraw","line","text"].includes(map.get(id)?.type)))
-    }
-    window.addEventListener("keydown",key,true)
-    update()
-    const off=excalidrawAPI.onChange(update)
-    return ()=>{off?.();window.removeEventListener("keydown",key,true)}
-  },[geo,mer,excalidrawAPI])
+    };
+    const update = () => {
+      const ids = excalidrawAPI.getAppState().selectedElementIds;
+      const map = excalidrawAPI.getSceneElementsMapIncludingDeleted();
+      setPicked(
+        Object.keys(ids).some(
+          (id) =>
+            ids[id] &&
+            ["image", "freedraw", "line", "text"].includes(map.get(id)?.type),
+        ),
+      );
+    };
+    window.addEventListener("keydown", key, true);
+    update();
+    const off = excalidrawAPI.onChange(update);
+    return () => {
+      off?.();
+      window.removeEventListener("keydown", key, true);
+    };
+  }, [geo, mer, excalidrawAPI]);
 
-  const [view,changeView]=useState('visual')
-  return <>
-    <Studio api={excalidrawAPI} {...{t,activeTab,switchTab,handleClose,mer,openMer,picked,geo,setGeo}}>
-    {(panel,close)=><div role="tabpanel" id={'excalimath-panel-'+activeTab}>
-      {activeTab==="equation"&&equationEnabled&&<>
-        <div className="mb-edit-tabs">
-        <button aria-pressed={view==="visual"} onClick={()=>changeView("visual")}>可视化</button>
-        <button aria-pressed={view==="source"} onClick={()=>changeView("source")}>LaTeX 源码</button>
-        <button onClick={()=>openMer("pad")}>手写识别</button>
-        </div>
-        <EquationPanel sourceOnly={view==="source"} visible onInsert={handleInsertEquation} editingLatex={editingLatex} onClose={close} isDark={isDark}/>
-      </>}
-      {activeTab==="graph"&&graphEnabled&&<GraphPanel visible onInsert={handleInsertGraph} editingConfig={editingGraphConfig} onClose={close} isDark={isDark}/>}
-      {activeTab==="library"&&libraryEnabled&&<LibraryPanel initialMode={panel==="lab"?"实验":"教学"} api={excalidrawAPI} visible onInsert={handleInsertShape} onClose={close} isDark={isDark}/>}
-    </div>}
-    </Studio>
-    {mer&&<Guard close={()=>setMer("")}><Suspense fallback={<div className="mb-loading">正在加载识别工具…</div>}><Mer api={excalidrawAPI} initial={mer} onClose={()=>setMer("")} onInsert={handleInsertEquation}/></Suspense></Guard>}
-  </>
+  const [view, changeView] = useState("visual");
+  return (
+    <>
+      <Studio
+        api={excalidrawAPI}
+        {...{
+          t,
+          activeTab,
+          switchTab,
+          handleClose,
+          mer,
+          openMer,
+          picked,
+          geo,
+          setGeo,
+        }}
+      >
+        {(panel, close) => (
+          <div role="tabpanel" id={"excalimath-panel-" + activeTab}>
+            {activeTab === "equation" && equationEnabled && (
+              <>
+                <div className="mb-edit-tabs">
+                  <button
+                    aria-pressed={view === "visual"}
+                    onClick={() => changeView("visual")}
+                  >
+                    可视化
+                  </button>
+                  <button
+                    aria-pressed={view === "source"}
+                    onClick={() => changeView("source")}
+                  >
+                    LaTeX 源码
+                  </button>
+                  <button onClick={() => openMer("pad")}>手写识别</button>
+                </div>
+                <EquationPanel
+                  sourceOnly={view === "source"}
+                  visible
+                  onInsert={handleInsertEquation}
+                  editingLatex={editingLatex}
+                  onClose={close}
+                  isDark={isDark}
+                />
+              </>
+            )}
+            {activeTab === "graph" && graphEnabled && (
+              <GraphPanel
+                visible
+                onInsert={handleInsertGraph}
+                editingConfig={editingGraphConfig}
+                onClose={close}
+                isDark={isDark}
+              />
+            )}
+            {activeTab === "library" && libraryEnabled && (
+              <LibraryPanel
+                initialMode={panel === "lab" ? "实验" : "教学"}
+                api={excalidrawAPI}
+                visible
+                onInsert={handleInsertShape}
+                onClose={close}
+                isDark={isDark}
+              />
+            )}
+          </div>
+        )}
+      </Studio>
+      {mer && (
+        <Guard close={() => setMer("")}>
+          <Suspense
+            fallback={<div className="mb-loading">正在加载识别工具…</div>}
+          >
+            <Mer
+              api={excalidrawAPI}
+              initial={mer}
+              onClose={() => setMer("")}
+              onInsert={(
+                latex: string,
+                svg: string,
+                width: number,
+                height: number,
+              ) => {
+                editingElementIdRef.current = null;
+                handleInsertEquation(latex, svg, width, height);
+              }}
+            />
+          </Suspense>
+        </Guard>
+      )}
+    </>
+  );
 }

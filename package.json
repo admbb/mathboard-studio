@@ -4,7 +4,9 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "node build.cjs",
+    "deploy": "node build.cjs --deploy && node studio/serve.cjs",
+    "test": "node norm-test.cjs && node build.cjs && node studio/check/fields.cjs && node studio/check/flows.cjs && node studio/check/touch.cjs && node studio/check/perf.cjs"
   },
   "keywords": [],
   "author": "",
@@ -17,5 +19,9 @@
     "plotly.js-dist-min": "^3.7.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.0-alpha-2026-11-18",
+    "prettier": "^3.5.3"
   }
 }

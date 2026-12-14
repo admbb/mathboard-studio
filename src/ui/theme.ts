@@ -66,8 +66,8 @@ const darkTokens: ThemeTokens = {
   textMuted: "#a0a0b0",
   textFaint: "#6c6c80",
 
-  accent: "#30776f",
-  accentText: "#ffffff",
+  accent: "#87cabc",
+  accentText: "#102924",
   accentMuted: "rgba(90,178,163,0.15)",
 
   error: "#ff6b6b",
