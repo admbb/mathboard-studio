@@ -18,7 +18,7 @@ require("esbuild").buildSync({
 const base = fs.readFileSync("../pre-math.js", "utf8");
 const app = base.replace(
   "e&&g(WPe,{excalidrawAPI:e})",
-  "e&&g(WPe,{excalidrawAPI:(window.__mlRestore=Cs,window.__mathBoard=e)})",
+  "e&&g(WPe,{excalidrawAPI:(window.__mbNative={canvas:c8,svg:_K,outline:T$},window.__mlRestore=Cs,window.__mathBoard=e)})",
 );
 if (base === app) throw Error("no hook");
 const page = fs

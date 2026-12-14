@@ -397,6 +397,7 @@ export function ExcaliMath({
   return (
     <>
       <Studio
+        insertCalc={(latex:string,svg:string,width:number,height:number)=>{editingElementIdRef.current=null;handleInsertEquation(latex,svg,width,height)}}
         api={excalidrawAPI}
         {...{
           t,

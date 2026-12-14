@@ -1,0 +1,18 @@
+.calc fieldset,.calc section,.calc details[open],.note-controls{display:flex;flex-direction:column;gap:10px;margin:0;min-width:0;padding:0;border:0}
+#excalimath .calc,#excalimath .notebook{gap:14px;color:var(--ink);line-height:1.5}
+.calc .pair,.notebook .pair,.note-float,.geo-mini,.calc-menu{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+:is(.calc,.notebook) .pair>*{flex:1;min-width:0}
+:is(.calc,.notebook) .pair>b{flex:1.4;font-size:13px}
+:is(.calc,.notebook) :is(select,input,textarea,math-field),#excalimath :is(.calc,.notebook,.note-float,.geo-mini,.calc-menu,.note-grid) button,.mb-insert .send-calc{border:1px solid var(--rule);background:var(--paper);color:var(--ink);border-radius:8px;font:inherit;font-size:13px;padding:7px;min-height:37px;max-width:100%;overflow-wrap:anywhere}
+:is(.calc,.notebook) :is(input:not([type=checkbox]),textarea,math-field){width:100%;display:block}
+#excalimath :is(.calc,.notebook,.note-float,.geo-mini,.calc-menu,.note-grid) button:is(:hover,[aria-pressed=true]){color:var(--accent);background:var(--tint)}
+#excalimath :is(.calc,.notebook,.note-float,.geo-mini,.note-grid) button.primary{background:#24645e;color:white}
+#excalimath :is(.calc,.notebook,.note-float,.geo-mini) button:disabled{opacity:.45;cursor:default}
+.calc small,.notebook small,.calc label,.notebook label{font-size:12px;color:var(--mute)}
+.calc section{border:1px solid var(--rule);padding:12px;border-radius:12px}
+.calc-tex{overflow:auto;text-align:center}
+.calc details summary,.notebook summary{cursor:pointer;padding:7px 0;font-weight:600}
+.calc [role=alert],.notebook [role=alert]{color:var(--accent);overflow-wrap:anywhere}
+.calc math-field{font-size:19px;min-height:66px}
+.calc-menu,.geo-mini,.note-float{position:fixed;z-index:9;background:var(--paper);border:1px solid var(--rule);border-radius:12px;padding:5px;box-shadow:var(--shade)}
+@media(pointer:coarse){#excalimath :is(.calc,.notebook,.note-float,.geo-mini) button{min-height:42px}}

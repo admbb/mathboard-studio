@@ -691,6 +691,7 @@ export function EquationPanel({
               marginTop: "auto",
             }}
           >
+            <button className="send-calc" disabled={!latex.trim()} onClick={()=>window.dispatchEvent(new CustomEvent('mb-calc',{detail:{expr:latex}}))}>计算</button>
             <button
               type="button"
               onClick={onClose}

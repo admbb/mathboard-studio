@@ -13,10 +13,16 @@
   "license": "ISC",
   "dependencies": {
     "esbuild": "^0.28.2",
+    "idb-keyval": "^6.3.0",
     "katex": "^0.16.47",
     "lucide-react": "^0.468.0",
     "mathjs": "^15.3.0",
+    "mathlive": "^0.111.4",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^4.10.38",
+    "perfect-freehand": "^1.2.3",
     "plotly.js-dist-min": "^3.7.0",
+    "polygon-clipping": "^0.15.7",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

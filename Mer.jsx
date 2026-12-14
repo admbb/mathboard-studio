@@ -126,6 +126,6 @@ export function Mer({api,initial,onClose,onInsert}){
  {flags.map(h=><p key={h} style={{color:"#99430c",background:"#fff3da",padding:6,borderRadius:5}}>{h}</p>)}<label>可编辑 LaTeX<textarea rows={4} value={tex} onChange={e=>T(e.target.value)}/></label>
  <div className="box preview">{valid?<div dangerouslySetInnerHTML={{__html:preview}}/>:tex?'请检查 LaTeX 命令和括号':'公式预览'}</div>
  <p>请核对带分数、负号和单位。插入后仍保留原笔迹。</p>
- <div className="bar"><button disabled={!tex} onClick={async()=>{try{await navigator.clipboard.writeText(tex);S('已复制')}catch{E('请选中公式文本手动复制')}}}>复制 LaTeX</button><button className="on" disabled={!valid||busy} onClick={()=>{try{const r=renderLatexToSvg(tex);onInsert(tex,r.svg,r.width,r.height);onClose()}catch{E('插入失败，请检查公式')}}}>插入白板</button></div>
+ <div className="bar"><button disabled={!tex} onClick={async()=>{try{await navigator.clipboard.writeText(tex);S('已复制')}catch{E('请选中公式文本手动复制')}}}>复制 LaTeX</button><button disabled={!valid||busy} onClick={()=>{onClose();window.dispatchEvent(new CustomEvent('mb-calc',{detail:{expr:tex,op:tex.includes('aligned')?'steps':undefined}}))}}>发送至 SymPy</button><button className="on" disabled={!valid||busy} onClick={()=>{try{const r=renderLatexToSvg(tex);onInsert(tex,r.svg,r.width,r.height);onClose()}catch{E('插入失败，请检查公式')}}}>插入白板</button></div>
  </div></section></article></div>
 }
