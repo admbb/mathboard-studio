@@ -1,4 +1,4 @@
-const pw=require(process.env.LOCALAPPDATA+'/npm-cache/_npx/0781488ce6d8f36f/node_modules/playwright');
+const pw=require('playwright');
 module.exports=pw
 if(require.main===module)(async()=>{
 const b=await pw.chromium.launch({channel:'chrome'})
