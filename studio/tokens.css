@@ -1,0 +1,20 @@
+body.mb{--paper:#fff;--soft:#f4f6f6;--ink:#212a2a;--mute:#606b6c;--rule:#dde3e3;--accent:#23665f;--tint:#deefeb;--shade:0 3px 14px #1b353510,0 1px 3px #1b35350a;--radius:8px;--top:58px;--rail:70px;--gap:12px;--hit:36px;--font:Inter,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+body.mb[data-night=true]{--paper:#202426;--soft:#292f31;--ink:#ebf0f0;--mute:#afbaba;--rule:#3b4344;--accent:#98d5c7;--tint:#284943;--shade:0 4px 14px #0003;color-scheme:dark}
+body.mb .excalidraw{--color-primary:var(--accent);--color-primary-darker:var(--accent);--color-primary-darkest:var(--accent);--color-primary-light:var(--tint);--color-surface-primary-container:var(--tint);--color-surface-low:var(--soft);--color-surface-mid:var(--soft);--island-bg-color:var(--paper);--default-font:var(--font);--shadow-island:var(--shade)}
+body.mb .excalidraw .Island,body.mb .excalidraw .dropdown-menu,body.mb .excalidraw .context-menu,body.mb .excalidraw .Modal__content{background:var(--paper);border:1px solid var(--rule);border-radius:12px;box-shadow:var(--shade);font-family:var(--font)}
+body.mb .excalidraw .collab-button{background:#266960!important;color:white!important}
+body.mb .excalidraw .ToolIcon__icon{border-radius:8px}
+body.mb .excalidraw .ToolIcon input:checked+.ToolIcon__icon{background:var(--tint);color:var(--accent)}
+#excalimath{font:14px/1.5 var(--font);color:var(--ink)}
+#excalimath *,#excalimath *:before,#excalimath *:after{box-sizing:border-box}
+#excalimath button{cursor:pointer}
+#excalimath button:disabled{cursor:default;opacity:.48}
+#excalimath :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#excalimath .mb-btn,#excalimath .mb-input{font:inherit;color:var(--ink);background:transparent;border:none;border-radius:var(--radius);display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:6px 10px;min-height:var(--hit);transition:background .14s,color .14s}
+#excalimath .mb-btn:hover{background:var(--soft)}
+#excalimath .mb-btn[aria-pressed=true]{color:var(--accent);background:var(--tint)}
+#excalimath .mb-input{background:var(--soft);border:1px solid var(--rule);width:100%;min-width:0}
+#excalimath .mb-btn svg{flex:none;stroke-width:1.75}
+#excalimath .square{width:var(--hit);padding:0}
+@media(pointer:coarse){body.mb{--hit:44px}}
+@media(prefers-reduced-motion:reduce){#excalimath *{animation:none!important;transition:none!important}}
