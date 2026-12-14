@@ -1,5 +1,6 @@
+import {set} from 'idb-keyval'
 import {createImageElement,svgToDataUrl} from '../core/elementFactory'
-export const modes={classic:'经典',geometry:'几何',graphing:'函数绘图'}
+export const modes={classic:'经典',geometry:'几何',graphing:'函数绘图','3d':'三维'}
 export const origin=location.protocol==='https:'?'https://192.168.100.82:5445':'http://127.0.0.1:5003'
 export function selected(board){
  const ids=board.getAppState().selectedElementIds
@@ -30,15 +31,25 @@ export async function commit(board,target,mode,data){
  const prev=target&&els.find(e=>e.id===target.id&&!e.isDeleted)
  if(target&&(!prev||prev.fileId!==target.fileId||prev.locked||prev.customData?.geogebra?.b64!==target.customData?.geogebra?.b64))throw Error('原图已被更新、锁定或删除。请另存为新图。')
  if(s.viewModeEnabled)throw Error('白板处于只读模式。')
- const scale=Math.min(620/img.width,440/img.height,s.width*.76/img.width,s.height*.72/img.height)/s.zoom.value
+ const scale=Math.min((data.placement?.w||Infinity)*s.zoom.value/img.width,(data.placement?.h||Infinity)*s.zoom.value/img.height,620/img.width,440/img.height,s.width*.76/img.width,s.height*.72/img.height)/s.zoom.value
  const width=img.width*scale,height=img.height*scale
- const metadata={...prev?.customData,geogebra:{schema:1,mode,b64,format,credit:'Made with GeoGebra® https://www.geogebra.org'}}
- const {element,fileEntry}=createImageElement({svg:svg||'',width,height,x:(document.body.classList.contains("ggb-split")?innerWidth:s.width)/2/s.zoom.value-s.scrollX-width/2,y:s.height/2/s.zoom.value-s.scrollY-height/2,metadata})
+ const metadata={...prev?.customData,geogebra:{schema:1,mode,b64,format,viewport:data.viewport,credit:'Made with GeoGebra® https://www.geogebra.org'}}
+ if(data.dynamic||prev?.customData?.geogebra?.dynamic){
+ const old=prev?.customData?.geogebra
+ const initial=old?.initial||crypto.randomUUID()
+ const initialData=old?.initialData||old?.b64||b64
+ Object.assign(metadata.geogebra,{dynamic:true,initial,initialData})
+ await set('gg-initial:'+initial,initialData)
+ await set('gg-state:'+initial,b64)
+ }
+ const {element,fileEntry}=createImageElement({svg:svg||'',width,height,x:(data.placement?.x??(s.width/2/s.zoom.value-s.scrollX))-width/2,y:(data.placement?.y??(s.height/2/s.zoom.value-s.scrollY))-height/2,metadata})
  fileEntry.mimeType=format==='svg'?'image/svg+xml':'image/png'
  fileEntry.dataURL=url
+ const live=board.getSceneElementsIncludingDeleted()
+ if(prev&&live.find(e=>e.id===prev.id)?.fileId!==prev.fileId)throw Error('构造已变更，请重新打开')
  const updated=prev?{...prev,fileId:fileEntry.id,status:'pending',version:prev.version+1,versionNonce:element.versionNonce,updated:Date.now(),customData:metadata}:element
  board.addFiles([fileEntry])
- board.updateScene({elements:prev?els.map(e=>e.id===prev.id?updated:e):[...els,updated],appState:{selectedElementIds:{[updated.id]:true},selectedGroupIds:{}},captureUpdate:'IMMEDIATELY'})
+ board.updateScene({elements:prev?live.map(e=>e.id===prev.id?updated:e):[...live,updated],appState:{selectedElementIds:{[updated.id]:true},selectedGroupIds:{}},captureUpdate:'IMMEDIATELY'})
  return updated
 }
 

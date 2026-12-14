@@ -1,27 +1,36 @@
+import {Dynamic} from './Dynamic'
 import {useEffect,useState,useRef} from 'react'
 import {createPortal} from 'react-dom'
 import {selected,commit,download,validate,modes,origin} from './board'
 import css from './style'
 export function GeoTool({board,t,hidden,onActive}){
+ function placement(){
+ const s=board.getAppState(),x=s.width/2/s.zoom.value-s.scrollX,y=s.height/2/s.zoom.value-s.scrollY
+ const p=board.getSceneElements().find(e=>e.customData?.nbPage&&x>=e.x&&x<e.x+e.width&&y>=e.y&&y<e.y+e.height)
+ return p?{x:p.x+p.width/2,y:p.y+p.height/2,w:p.width*.86,h:p.height*.85}:{x,y,w:s.width*.8/s.zoom.value,h:s.height*.75/s.zoom.value}
+ }
  const [item,pick]=useState(null),[session,open]=useState(null)
  useEffect(()=>{
  const update=()=>pick(selected(board)||null)
  update();return board.onChange(update)
  },[board])
- const start=()=>{onActive(true);open({item})}
+ useEffect(()=>{const plot=e=>{onActive(true);open({plot:e.detail,placement:placement()})};window.addEventListener('mb-plot',plot);return()=>window.removeEventListener('mb-plot',plot)},[])
+ const start=()=>{onActive(true);open({item,placement:placement()})}
  return <>
  {!hidden&&!session&&<button className="gg-entry" onClick={start} title={item?'编辑 GeoGebra 构造':'GeoGebra 数学工具'} aria-label={item?'编辑 GeoGebra 构造':'GeoGebra 数学工具'} style={{position:'absolute',right:44,top:0,display:'flex',justifyContent:'center',gap:6,alignItems:'center',height:36,minWidth:36,whiteSpace:'nowrap',background:t.bg,color:t.accent,border:'1px solid '+t.border,borderRadius:8,cursor:'pointer',boxShadow:'0 1px 4px '+t.shadow}}>
  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="12" cy="12" r="9"/><path d="M4 16 12 3 20 16Z"/>{[[4,16],[12,3],[20,16]].map(([x,y])=><circle key={x} cx={x} cy={y} r="2" fill={t.bg}/>)}</svg>{item?'编辑构造':'GeoGebra'}</button>}
- {session&&<Editor board={board} t={t} item={session.item} close={()=>{open(null);onActive(false)}}/>}
+ <Dynamic board={board} edit={start} disabled={hidden||!!session}/>
+ {session&&<Editor placement={session.placement} plot={session.plot} board={board} t={t} item={session.item} close={()=>{open(null);onActive(false)}}/>}
  </>
 }
-function Editor({board,t,item,close}){
+function Editor({placement,plot,board,t,item,close}){
  const old=item?.customData.geogebra
- const [config,set]=useState({mode:Object.hasOwn(modes,old?.mode)?old.mode:'classic',source:old?.b64,local:false,key:0})
+ const [config,set]=useState({mode:plot?'graphing':Object.hasOwn(modes,old?.mode)?old.mode:'classic',source:old?.b64,local:false,key:0})
  const [target,edit]=useState(item),[layout,layoutTo]=useState('modal'),[win,portal]=useState(null)
  const [phase,status]=useState('start'),[version,V]=useState(''),[err,E]=useState(''),[busy,B]=useState(false)
  const [wide,W]=useState(innerWidth>=720)
  const frame=useRef(null),file=useRef(null),action=useRef(null),pending=useRef(null),timeout=useRef(null)
+ const plotted=useRef(false)
  const ready=phase==='ready',disabled=!ready||busy
  const send=(cmd)=>win ? win.ggbSend?.(cmd,origin) : frame.current?.contentWindow?.postMessage(cmd,origin)
  const reset=(next={})=>{E('');status('start');set(c=>({...c,...next,key:c.key+1}))}
@@ -76,7 +85,7 @@ function Editor({board,t,item,close}){
  arm(config.local?30000:6500);break
  case 'loading':arm(config.local?30000:25000);break
  case 'failed':fallback();break
- case 'ready':loaded=true;clearTimeout(timer);V(msg.version);status('ready');break
+ case 'ready':loaded=true;clearTimeout(timer);V(msg.version);status('ready');if(plot&&!plotted.current){send({action:'plot',expr:plot});plotted.current=true}break
  case 'error':throw Error(msg.error)
  case 'source':
  if(!cmd||cmd.format)return
@@ -90,7 +99,7 @@ function Editor({board,t,item,close}){
  clear();reset({mode:cmd.mode||config.mode,source:msg.b64});break
  case 'image':
  if(!cmd?.format||cmd.format!==msg.format)return
- await commit(board,cmd.copy?null:target,config.mode,msg)
+ await commit(board,cmd.copy?null:target,config.mode,{...msg,dynamic:cmd.dynamic,placement})
  clear();finish();break
  }
  }catch(e){clearTimeout(timer);pending.current?.close();clear();if(!loaded)status('error');E(e.message||'处理失败，请重试。')}
@@ -112,6 +121,7 @@ function Editor({board,t,item,close}){
  <div role="dialog" aria-label="GeoGebra 编辑器" className="gg-shell" aria-modal={layout==='modal'}>
  <div className="gg-bar">
  <strong className="gg-label">GeoGebra</strong>
+ <select aria-label="实验模板" value="" disabled={disabled} onChange={e=>{if(e.target.value){if(e.target.value==='solid'&&config.mode!=='3d')return E('立体实验请先选择三维模式');E('');send({action:'template',name:e.target.value})}}}><option value="">添加实验</option><option value="parabola">二次函数</option><option value="circle">单位圆</option><option value="triangle">动态三角形</option><option value="solid">立体几何</option><option value="area">积分实验</option></select>
  <select aria-label="应用模式" disabled={disabled} value={config.mode} onChange={e=>ask({mode:e.target.value})}>{Object.entries(modes).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>
  {!win&&wide&&<button onClick={()=>layoutTo(layout==='split'?'modal':'split')}>{layout==='split'?'恢复弹窗':'左右分屏'}</button>}
  {!win&&<button onClick={()=>layoutTo(layout==="full"?"modal":"full")}>{layout==="full"?"退出全屏":"全屏"}</button>}<button disabled={disabled} title="以原点为中心调整视区" onClick={()=>send({action:"center"})}>居中</button><button disabled={disabled} onClick={()=>win?ask({back:true}):detach()}>{win?'返回白板':'独立窗口'}</button>
@@ -130,6 +140,7 @@ function Editor({board,t,item,close}){
  <button disabled={disabled} onClick={()=>ask({download:true})}>下载 .ggb</button>
  <button disabled={disabled} onClick={()=>{if(confirm('新建空白构造？未保存的改动将丢失。')){edit(null);reset({source:null})}}}>新建</button>
  {target&&<button disabled={disabled} onClick={()=>ask({copy:true,format:'svg'})}>另存新图</button>}
+ <button disabled={disabled} onClick={()=>ask({format:'png',dynamic:true})}>{target?'更新动态对象':'嵌入动态对象'}</button>
  <button className="grow" disabled={disabled} onClick={()=>ask({format:'png'})}>{target?'更新':'插入'} PNG</button>
  <button className="hot" disabled={disabled} onClick={()=>ask({format:'svg'})}>{target?'更新':'插入'} SVG</button>
  </div>
