@@ -12,6 +12,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@fontsource/assistant": "^5.3.1",
     "esbuild": "^0.28.2",
     "idb-keyval": "^6.3.0",
     "katex": "^0.16.47",

@@ -1,92 +1,243 @@
-(()=>{
-const origin=location.protocol==='https:'?'https://192.168.100.82:5443':'http://127.0.0.1:5000'
-const send=(type,data={})=>parent.postMessage({type,...data},origin)
-let api,started=false
-let timer,prior,stable,settling=false;setInterval(()=>{if(api&&!settling)stable=view()},180)
-function view(){
- try{
- const v=JSON.parse(api.getViewProperties(1))
- if(v.width>0&&v.height>0&&v.invXscale>0&&v.invYscale>0)return v
- }catch{}
-}
-function resize(){
- if(!api)return
- prior=prior||stable||view();settling=true
- api.setSize(innerWidth,innerHeight)
- clearTimeout(timer)
- timer=setTimeout(()=>{
- const v=view(),p=prior;prior=null;settling=false;stable=v
- if(!api||!v||!p||Math.abs(v.width-p.width)+Math.abs(v.height-p.height)<3)return
- const scale=Math.min(p.width,p.height)/Math.min(v.width,v.height)
- const cx=p.xMin+p.width*p.invXscale/2,cy=p.yMin+p.height*p.invYscale/2
- const dx=v.width*p.invXscale*scale/2,dy=v.height*p.invYscale*scale/2
- if([cx,cy,dx,dy].every(Number.isFinite))api.setCoordSystem(cx-dx,cx+dx,cy-dy,cy+dy)
- },360)
-}
-const fail=e=>send('error',{error:String(e?.message||e)})
-window.addEventListener('message',ev=>{
- if(ev.source!==parent||ev.origin!==origin)return
- const {action,mode,source,local,format,compact,viewport}=ev.data||{}
- try{
- if(action==='init'&&!started){
- started=true
- const s=document.createElement('script')
- s.src=local?'/runtime/deployggb.js':'https://www.geogebra.org/apps/deployggb.js'
- s.onerror=()=>send('failed')
- s.onload=()=>{
- try{
- send('loading')
- const a=new GGBApplet({id:'mathGgb',appName:mode,language:'zh',country:'CN',width:innerWidth,height:innerHeight,showMenuBar:false,showToolBar:!compact,showAlgebraInput:!compact,showResetIcon:false,showToolBarHelp:false,enableShiftDragZoom:true,enableRightClick:true,enableLabelDrags:true,enableUndoRedo:true,allowStyleBar:true,useBrowserForJS:false,preventFocus:true,...(source?{ggbBase64:source}:{}),appletOnLoad:instance=>{
- api=instance;if(compact){try{api.setPerspective(mode==='3d'?'T':'G')}catch{};let wait;api.registerUpdateListener(()=>{clearTimeout(wait);wait=setTimeout(()=>send('changed'),180)})}stable=view();resize()
- if(compact&&mode!=='3d'&&viewport)setTimeout(()=>{
- const {xMin,yMin,width,height,invXscale,invYscale}=viewport
- if(!api||![xMin,yMin,width,height,invXscale,invYscale].every(Number.isFinite)||width<=0||height<=0)return
- const cx=xMin+width*invXscale/2,cy=yMin+height*invYscale/2
- const scale=Math.max(width*invXscale/innerWidth,height*invYscale/innerHeight)/2
- if(scale>0&&scale<1e8)api.setCoordSystem(cx-innerWidth*scale,cx+innerWidth*scale,cy-innerHeight*scale,cy+innerHeight*scale)
- },680)
- send('ready',{version:api.getVersion(),count:api.getObjectNumber()})
- }},true)
- if(local)a.setHTML5Codebase(location.origin+'/runtime/web3d/',true)
- a.inject('app')
- }catch(e){fail(e)}
- }
- document.head.appendChild(s)
- }
- if(!api)return
- if(action==='plot'){
- const expr=ev.data.expr
- if(typeof expr!=='string'||expr.length>500||!/^(?:sin|cos|tan|exp|ln|abs|pi|[ x0-9+*/^().-])+$/.test(expr)||!api.evalCommand('f(x)='+expr))throw Error('函数无法绘制，请检查表达式。')
- }
- if(action==='template'){
- const list={parabola:['a=Slider(-4,4,0.1)','SetValue(a,1)','f(x)=a*x^2'],circle:['O=(0,0)','c=Circle(O,1)','P=Point(c)','Segment(O,P)'],triangle:['A=(-3,-1)','B=(3,-1)','C=(1,3)','Polygon(A,B,C)'],solid:['A=(0,0,0)','B=(2,0,0)','Cube(A,B)'],area:['b=Slider(0.1,4,0.1)','SetValue(b,2)','f(x)=x^2','Integral(f,0,b)']}
- const commands=list[ev.data.name]
- if(!Array.isArray(commands))throw Error('未知模板')
- for(const c of commands){if(c.startsWith('SetValue')){api.setValue(c[9],Number(c[11]));continue}if(!api.evalCommand(c))throw Error('请在空白构造中添加模板')}
- }
- if(action==='center'){
- const v=view()
- if(v){clearTimeout(timer);prior=null;settling=false;const scale=8/Math.min(v.width,v.height)
- api.setCoordSystem(-v.width*scale,v.width*scale,-v.height*scale,v.height*scale)}
-}
-if(action==='dispose'){api.remove();api=null}
- if(action==='save'||action==='export'||action==='switch'){
- if(action==='export'&&!api.getObjectNumber())throw Error('请先添加点、线或函数。')
- api.getBase64(b64=>{
- try{
- if(!b64)throw Error('构造保存失败')
- if(action!=='export')return send('source',{b64})
- if(format==='svg')api.exportSVG(svg=>svg?send('image',{format,svg,b64,viewport:view()}):fail('当前视图不支持 SVG，请切换到绘图区或使用 PNG。'))
- else send('image',{format,viewport:view(),png:api.getPNGBase64(2,true,144),b64})
- }catch(e){fail(e)}
- })
- }
- }catch(e){fail(e)}
-})
-window.addEventListener('resize',resize)
-send('boot')
-})()
-
-
-
-
+(() => {
+  const origin =
+    location.protocol === "https:"
+      ? "https://192.168.100.82:5443"
+      : "http://127.0.0.1:5000";
+  const send = (type, data = {}) =>
+    parent.postMessage({ type, ...data }, origin);
+  let api,
+    started = false;
+  let timer,
+    prior,
+    stable,
+    settling = false;
+  setInterval(() => {
+    if (api && !settling) stable = view();
+  }, 180);
+  function view() {
+    try {
+      const v = JSON.parse(api.getViewProperties(1));
+      if (v.width > 0 && v.height > 0 && v.invXscale > 0 && v.invYscale > 0)
+        return v;
+    } catch {}
+  }
+  function resize() {
+    if (!api) return;
+    prior = prior || stable || view();
+    settling = true;
+    api.setSize(innerWidth, innerHeight);
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const v = view(),
+        p = prior;
+      prior = null;
+      settling = false;
+      stable = v;
+      if (
+        !api ||
+        !v ||
+        !p ||
+        Math.abs(v.width - p.width) + Math.abs(v.height - p.height) < 3
+      )
+        return;
+      const scale = Math.min(p.width, p.height) / Math.min(v.width, v.height);
+      const cx = p.xMin + (p.width * p.invXscale) / 2,
+        cy = p.yMin + (p.height * p.invYscale) / 2;
+      const dx = (v.width * p.invXscale * scale) / 2,
+        dy = (v.height * p.invYscale * scale) / 2;
+      if ([cx, cy, dx, dy].every(Number.isFinite))
+        api.setCoordSystem(cx - dx, cx + dx, cy - dy, cy + dy);
+    }, 360);
+  }
+  const fail = (e) => send("error", { error: String(e?.message || e) });
+  window.addEventListener("message", (ev) => {
+    if (ev.source !== parent || ev.origin !== origin) return;
+    const { action, mode, source, local, format, compact, viewport } =
+      ev.data || {};
+    try {
+      if (action === "init" && !started) {
+        started = true;
+        const s = document.createElement("script");
+        s.src = local
+          ? "/runtime/deployggb.js"
+          : "https://www.geogebra.org/apps/deployggb.js";
+        s.onerror = () => send("failed");
+        s.onload = () => {
+          try {
+            send("loading");
+            const a = new GGBApplet(
+              {
+                id: "mathGgb",
+                appName: mode,
+                language: "zh",
+                country: "CN",
+                width: innerWidth,
+                height: innerHeight,
+                showMenuBar: false,
+                showToolBar: !compact,
+                showAlgebraInput: !compact,
+                showResetIcon: false,
+                showToolBarHelp: false,
+                enableShiftDragZoom: true,
+                enableRightClick: true,
+                enableLabelDrags: true,
+                enableUndoRedo: true,
+                allowStyleBar: true,
+                useBrowserForJS: false,
+                preventFocus: true,
+                ...(source ? { ggbBase64: source } : {}),
+                appletOnLoad: (instance) => {
+                  api = instance;
+                  if (compact) {
+                    try {
+                      api.setPerspective(mode === "3d" ? "T" : "G");
+                    } catch {}
+                    let wait;
+                    api.registerUpdateListener(() => {
+                      clearTimeout(wait);
+                      wait = setTimeout(() => send("changed"), 180);
+                    });
+                  }
+                  stable = view();
+                  resize();
+                  if (compact && mode !== "3d" && viewport)
+                    setTimeout(() => {
+                      const {
+                        xMin,
+                        yMin,
+                        width,
+                        height,
+                        invXscale,
+                        invYscale,
+                      } = viewport;
+                      if (
+                        !api ||
+                        ![
+                          xMin,
+                          yMin,
+                          width,
+                          height,
+                          invXscale,
+                          invYscale,
+                        ].every(Number.isFinite) ||
+                        width <= 0 ||
+                        height <= 0
+                      )
+                        return;
+                      const cx = xMin + (width * invXscale) / 2,
+                        cy = yMin + (height * invYscale) / 2;
+                      const scale =
+                        Math.max(
+                          (width * invXscale) / innerWidth,
+                          (height * invYscale) / innerHeight,
+                        ) / 2;
+                      if (scale > 0 && scale < 1e8)
+                        api.setCoordSystem(
+                          cx - innerWidth * scale,
+                          cx + innerWidth * scale,
+                          cy - innerHeight * scale,
+                          cy + innerHeight * scale,
+                        );
+                    }, 680);
+                  send("ready", {
+                    version: api.getVersion(),
+                    count: api.getObjectNumber(),
+                  });
+                },
+              },
+              true,
+            );
+            if (local)
+              a.setHTML5Codebase(location.origin + "/runtime/web3d/", true);
+            a.inject("app");
+          } catch (e) {
+            fail(e);
+          }
+        };
+        document.head.appendChild(s);
+      }
+      if (!api) return;
+      if (action === "plot") {
+        const expr = ev.data.expr;
+        if (
+          typeof expr !== "string" ||
+          expr.length > 500 ||
+          !/^(?:sin|cos|tan|exp|ln|abs|pi|[ x0-9+*/^().-])+$/.test(expr) ||
+          !api.evalCommand("f(x)=" + expr)
+        )
+          throw Error("函数无法绘制，请检查表达式。");
+      }
+      if (action === "template") {
+        const list = {
+          parabola: ["a=Slider(-4,4,0.1)", "SetValue(a,1)", "f(x)=a*x^2"],
+          circle: ["O=(0,0)", "c=Circle(O,1)", "P=Point(c)", "Segment(O,P)"],
+          triangle: ["A=(-3,-1)", "B=(3,-1)", "C=(1,3)", "Polygon(A,B,C)"],
+          solid: ["A=(0,0,0)", "B=(2,0,0)", "Cube(A,B)"],
+          area: [
+            "b=Slider(0.1,4,0.1)",
+            "SetValue(b,2)",
+            "f(x)=x^2",
+            "Integral(f,0,b)",
+          ],
+        };
+        const commands = list[ev.data.name];
+        if (!Array.isArray(commands)) throw Error("未知模板");
+        for (const c of commands) {
+          if (c.startsWith("SetValue")) {
+            api.setValue(c[9], Number(c[11]));
+            continue;
+          }
+          if (!api.evalCommand(c)) throw Error("请在空白构造中添加模板");
+        }
+      }
+      if (action === "center") {
+        const v = view();
+        if (v) {
+          clearTimeout(timer);
+          prior = null;
+          settling = false;
+          const scale = 8 / Math.min(v.width, v.height);
+          api.setCoordSystem(
+            -v.width * scale,
+            v.width * scale,
+            -v.height * scale,
+            v.height * scale,
+          );
+        }
+      }
+      if (action === "dispose") {
+        api.remove();
+        api = null;
+      }
+      if (action === "save" || action === "export" || action === "switch") {
+        if (action === "export" && !api.getObjectNumber())
+          throw Error("请先添加点、线或函数。");
+        api.getBase64((b64) => {
+          try {
+            if (!b64) throw Error("构造保存失败");
+            if (action !== "export") return send("source", { b64 });
+            if (format === "svg")
+              api.exportSVG((svg) =>
+                svg
+                  ? send("image", { format, svg, b64, viewport: view() })
+                  : fail("当前视图不支持 SVG，请切换到绘图区或使用 PNG。"),
+              );
+            else
+              send("image", {
+                format,
+                viewport: view(),
+                png: api.getPNGBase64(2, true, 144),
+                b64,
+              });
+          } catch (e) {
+            fail(e);
+          }
+        });
+      }
+    } catch (e) {
+      fail(e);
+    }
+  });
+  window.addEventListener("resize", resize);
+  send("boot");
+})();

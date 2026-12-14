@@ -225,7 +225,10 @@ export function ExcaliMath({
               }
             : el,
         );
-        excalidrawAPI.updateScene({ elements: updatedElements });
+        excalidrawAPI.updateScene({
+          elements: updatedElements,
+          captureUpdate: "IMMEDIATELY",
+        });
       } else {
         const appState = excalidrawAPI.getAppState();
         const centerX =
@@ -251,6 +254,7 @@ export function ExcaliMath({
           excalidrawAPI.getSceneElementsIncludingDeleted();
         excalidrawAPI.updateScene({
           elements: [...currentElements, element],
+          captureUpdate: "IMMEDIATELY",
         });
       }
 
@@ -397,7 +401,15 @@ export function ExcaliMath({
   return (
     <>
       <Studio
-        insertCalc={(latex:string,svg:string,width:number,height:number)=>{editingElementIdRef.current=null;handleInsertEquation(latex,svg,width,height)}}
+        insertCalc={(
+          latex: string,
+          svg: string,
+          width: number,
+          height: number,
+        ) => {
+          editingElementIdRef.current = null;
+          handleInsertEquation(latex, svg, width, height);
+        }}
         api={excalidrawAPI}
         {...{
           t,

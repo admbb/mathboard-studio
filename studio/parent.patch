@@ -1,0 +1,16 @@
+--- a/launch.cjs
++++ b/launch.cjs
+@@ -15,2 +15,3 @@
+ const url='http://127.0.0.1:5000/';
++ensureService('http://127.0.0.1:5004/health','math-build/calc/launch.cjs','MathBoard SymPy').catch(()=>{});
+ ensureService('http://127.0.0.1:5003/health','ggb-host/host.cjs','GeoGebra bridge ready').catch(()=>{});
+--- a/ggb-check/run.cjs
++++ b/ggb-check/run.cjs
+@@ -15,3 +15,3 @@
+ async function select(p,m){
+- await p.locator('.gg-bar select').selectOption(m)
++ await p.locator('.gg-bar select[aria-label=应用模式]').selectOption(m)
+  await p.waitForTimeout(650);return ready(p)
+@@ -79,2 +79 @@
+ if(require.main===module)(async()=>{const b=await pw.chromium.launch({channel:'chrome'});try{await main(b)}catch(e){console.log(e);for(const p of b.contexts().flatMap(c=>c.pages())){console.log((await p.locator('body').innerText()).slice(-400));await p.screenshot({path:'ggb-check/error.png'})}process.exitCode=1}finally{await b.close()}})()
+-

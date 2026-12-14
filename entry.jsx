@@ -15,7 +15,16 @@ for (const ev of [
   "cut",
   "wheel",
 ])
-  host.addEventListener(ev, (e) => {if(ev==="keydown"&&(e.ctrlKey||e.metaKey)&&["z","y"].includes(e.key.toLowerCase())&&!e.target.closest("textarea,input,math-field,[contenteditable]"))return;e.stopPropagation()});
+  host.addEventListener(ev, (e) => {
+    if (
+      ev === "keydown" &&
+      (e.ctrlKey || e.metaKey) &&
+      ["z", "y"].includes(e.key.toLowerCase()) &&
+      !e.target.closest("textarea,input,math-field,[contenteditable]")
+    )
+      return;
+    e.stopPropagation();
+  });
 let prev, theme;
 setInterval(() => {
   const api = window.__mathBoard;
@@ -27,4 +36,3 @@ setInterval(() => {
     root.render(<ExcaliMath excalidrawAPI={api} theme={theme} />);
   }
 }, 350);
-

@@ -318,7 +318,7 @@ export function EquationPanel({
 
       // Place cursor at the placeholder position
       requestAnimationFrame(() => {
-        textarea.focus();
+        if (parts.length === 1) textarea.focus();
         const cursorPos =
           cursorPlaceholder >= 0
             ? start + cursorPlaceholder
@@ -691,7 +691,17 @@ export function EquationPanel({
               marginTop: "auto",
             }}
           >
-            <button className="send-calc" disabled={!latex.trim()} onClick={()=>window.dispatchEvent(new CustomEvent('mb-calc',{detail:{expr:latex}}))}>计算</button>
+            <button
+              className="send-calc"
+              disabled={!latex.trim()}
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent("mb-calc", { detail: { expr: latex } }),
+                )
+              }
+            >
+              计算
+            </button>
             <button
               type="button"
               onClick={onClose}

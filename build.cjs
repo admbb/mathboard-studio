@@ -3,7 +3,20 @@ const dir = process.argv.includes("--deploy")
   ? "../usr/share/nginx/html/"
   : "studio/preview/";
 const stamp = Date.now();
-fs.writeFileSync('notebook/worker.inline.js','export default '+JSON.stringify(fs.readFileSync('node_modules/pdfjs-dist/build/pdf.worker.min.mjs','utf8')))
+if (process.argv.includes("--deploy")) {
+  require("./studio/local-font.cjs");
+  fs.copyFileSync("src/geo/applet-bridge.js", "../ggb-host/bridge.js");
+}
+fs.writeFileSync(
+  "notebook/worker.inline.js",
+  "export default " +
+    JSON.stringify(
+      fs.readFileSync(
+        "node_modules/pdfjs-dist/build/pdf.worker.min.mjs",
+        "utf8",
+      ),
+    ),
+);
 require("esbuild").buildSync({
   nodePaths: [__dirname + "/node_modules"],
   entryPoints: ["entry.jsx"],
@@ -24,6 +37,7 @@ const app = base.replace(
 if (base === app) throw Error("no hook");
 const page = fs
   .readFileSync("../pre-math.html", "utf8")
+  .replace("index-CHkX3_bi.css", "index-CHkX3_bi.css?v=local1")
   .replace("index-CAT-yvBO.js", "index-CAT-yvBO.js?math=" + stamp);
 const split = page
   .replace(

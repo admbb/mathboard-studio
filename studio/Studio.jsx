@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useLayoutEffect } from "react";
 import {
-  Calculator, BookOpen, Pencil,
+  Calculator,
+  BookOpen,
+  Pencil,
   MousePointer2,
   Hand,
   Square,
@@ -71,12 +73,12 @@ const presets = [
   ["课堂教学", Presentation, "hand selection freedraw eraser arrow text"],
   ["作业批改", CheckCheck, "selection freedraw eraser text arrow image"],
 ];
-import '../calc/calc.css'
-import Notebook from '../notebook/Notebook'
-const Calc=React.lazy(()=>import('../calc/Calc'))
+import "../calc/calc.css";
+import Notebook from "../notebook/Notebook";
+const Calc = React.lazy(() => import("../calc/Calc"));
 const panels = {
-  calc:[Calculator,'计算'],
-  notes:[BookOpen,'笔记'],
+  calc: [Calculator, "计算"],
+  notes: [BookOpen, "笔记"],
   docs: [FolderOpen, "文档"],
   tools: [PenTool, "工具"],
   equation: [Sigma, "公式"],
@@ -195,7 +197,8 @@ export default function Studio({
   handleClose,
   mer,
   openMer,
-  picked,insertCalc,
+  picked,
+  insertCalc,
   geo,
   setGeo,
   children,
@@ -232,28 +235,81 @@ export default function Studio({
     handleClose();
     update({ panel: "" });
   };
-  const [seed,setSeed]=useState({}),[popup,setPopup]=useState(null)
-  const selectedFormula=()=>{const ids=Object.keys(api.getAppState().selectedElementIds);return ids.length===1?api.getSceneElementsMapIncludingDeleted().get(ids[0])?.customData?.excalimath_latex:null}
-  function launchCalc(expr,op){setSeed({expr:expr||'',op:op||(/=|<|>/.test(expr||'')?'solve':'simplify')});setFocus(false);update({panel:'calc'});setPopup(null)}
-  useEffect(()=>{
-    const send=e=>launchCalc(e.detail.expr,e.detail.op)
-    const hide=()=>setPopup(null)
-    const menu=e=>{
-      if(e.shiftKey||!e.target.closest?.('#root canvas'))return
-      const s=api.getAppState(),x=(e.clientX-s.offsetLeft)/s.zoom.value-s.scrollX,y=(e.clientY-s.offsetTop)/s.zoom.value-s.scrollY
-      const hit=api.getSceneElements().slice().reverse().find(o=>{const dx=x-o.x-o.width/2,dy=y-o.y-o.height/2,c=Math.cos(o.angle),k=Math.sin(o.angle);return o.customData?.excalimath_latex&&Math.abs(dx*c+dy*k)<=o.width/2&&Math.abs(dy*c-dx*k)<=o.height/2})
-      if(!hit)return
-      e.preventDefault();e.stopImmediatePropagation()
-      setPopup({x:Math.min(innerWidth-210,e.clientX),y:Math.min(innerHeight-76,e.clientY),expr:hit.customData.excalimath_latex})
-    }
-    const dismiss=e=>{if(!e.target.closest?.('.calc-menu'))hide()}
-    window.addEventListener('mb-calc',send);window.addEventListener('contextmenu',menu,true);window.addEventListener('pointerdown',dismiss,true)
-    return()=>{window.removeEventListener('mb-calc',send);window.removeEventListener('contextmenu',menu,true);window.removeEventListener('pointerdown',dismiss,true)}
-  },[mode,api])
-  const [nbHost,NB]=useState(null),[noting,N]=useState(false)
-  const showNotes=()=>{N(true);update({panel:'notes'})}
-  const openPanel=id=>{if(!id)N(false);update({panel:id})}
-  useEffect(()=>{if(panel==='notes')N(true)},[panel])
+  const [seed, setSeed] = useState({}),
+    [popup, setPopup] = useState(null);
+  const selectedFormula = () => {
+    const ids = Object.keys(api.getAppState().selectedElementIds);
+    return ids.length === 1
+      ? api.getSceneElementsMapIncludingDeleted().get(ids[0])?.customData
+          ?.excalimath_latex
+      : null;
+  };
+  function launchCalc(expr, op) {
+    setSeed({
+      expr: expr || "",
+      op: op || (/=|<|>/.test(expr || "") ? "solve" : "simplify"),
+    });
+    setFocus(false);
+    update({ panel: "calc" });
+    setPopup(null);
+  }
+  useEffect(() => {
+    const send = (e) => launchCalc(e.detail.expr, e.detail.op);
+    const hide = () => setPopup(null);
+    const menu = (e) => {
+      if (e.shiftKey || !e.target.closest?.("#root canvas")) return;
+      const s = api.getAppState(),
+        x = (e.clientX - s.offsetLeft) / s.zoom.value - s.scrollX,
+        y = (e.clientY - s.offsetTop) / s.zoom.value - s.scrollY;
+      const hit = api
+        .getSceneElements()
+        .slice()
+        .reverse()
+        .find((o) => {
+          const dx = x - o.x - o.width / 2,
+            dy = y - o.y - o.height / 2,
+            c = Math.cos(o.angle),
+            k = Math.sin(o.angle);
+          return (
+            o.customData?.excalimath_latex &&
+            Math.abs(dx * c + dy * k) <= o.width / 2 &&
+            Math.abs(dy * c - dx * k) <= o.height / 2
+          );
+        });
+      if (!hit) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setPopup({
+        x: Math.min(innerWidth - 210, e.clientX),
+        y: Math.min(innerHeight - 76, e.clientY),
+        expr: hit.customData.excalimath_latex,
+      });
+    };
+    const dismiss = (e) => {
+      if (!e.target.closest?.(".calc-menu")) hide();
+    };
+    window.addEventListener("mb-calc", send);
+    window.addEventListener("contextmenu", menu, true);
+    window.addEventListener("pointerdown", dismiss, true);
+    return () => {
+      window.removeEventListener("mb-calc", send);
+      window.removeEventListener("contextmenu", menu, true);
+      window.removeEventListener("pointerdown", dismiss, true);
+    };
+  }, [mode, api]);
+  const [nbHost, NB] = useState(null),
+    [noting, N] = useState(false);
+  const showNotes = () => {
+    N(true);
+    update({ panel: "notes" });
+  };
+  const openPanel = (id) => {
+    if (!id) N(false);
+    update({ panel: id });
+  };
+  useEffect(() => {
+    if (panel === "notes") N(true);
+  }, [panel]);
   const show = panel && !focus && !geo;
   const nativeProps =
     !!info.props && layout.props !== false && !compact && !focus && !geo;
@@ -435,7 +491,11 @@ export default function Studio({
         i={Icon}
         label={label}
         active={panel === id}
-        onClick={() => id==='calc'&&panel!=='calc'?launchCalc(selectedFormula()):open(id)}
+        onClick={() =>
+          id === "calc" && panel !== "calc"
+            ? launchCalc(selectedFormula())
+            : open(id)
+        }
       />
     );
   };
@@ -611,12 +671,12 @@ export default function Studio({
         aria-label="数学教学工具"
         hidden={!geo && (focus || (!compact && !rail))}
       >
-        {nav('notes')}
-        {width>=500&&nav("docs")}
+        {nav("notes")}
+        {width >= 500 && nav("docs")}
         {nav("tools")}
         <hr />
         {nav("equation")}
-        {nav('calc')}
+        {nav("calc")}
         {nav("graph")}
         <GeoTool board={api} t={t} hidden={!!mer} onActive={setGeo} />
         <Btn
@@ -626,7 +686,7 @@ export default function Studio({
           onClick={() => openMer(picked ? "quick" : "pad")}
         />
         {nav("library")}
-        {(width>=550||(!compact&&width>=430))&&nav("lab")}
+        {(width >= 550 || (!compact && width >= 430)) && nav("lab")}
         {mode === 3 && nav("review")}
         <div className="mb-space" />
         {nav("settings")}
@@ -649,8 +709,29 @@ export default function Studio({
           </span>
         </footer>
       )}
-      <Guard close={close}><Notebook api={api} host={nbHost} active={noting&&!focus} show={showNotes} close={close} openMer={openMer} openPanel={openPanel} geo={geo} mer={mer} compact={compact} side={side}/></Guard>
-      {popup&&<div className="calc-menu" style={{left:popup.x,top:popup.y}}><button onClick={()=>launchCalc(popup.expr)}>SymPy 计算</button><button onClick={()=>launchCalc(popup.expr,'verify')}>等价验证</button></div>}
+      <Guard close={close}>
+        <Notebook
+          api={api}
+          host={nbHost}
+          active={noting && !focus}
+          show={showNotes}
+          close={close}
+          openMer={openMer}
+          openPanel={openPanel}
+          geo={geo}
+          mer={mer}
+          compact={compact}
+          side={side}
+        />
+      </Guard>
+      {popup && (
+        <div className="calc-menu" style={{ left: popup.x, top: popup.y }}>
+          <button onClick={() => launchCalc(popup.expr)}>SymPy 计算</button>
+          <button onClick={() => launchCalc(popup.expr, "verify")}>
+            等价验证
+          </button>
+        </div>
+      )}
       {nativeProps && (
         <>
           <Grip edge="right" change={(right) => update({ right })} />
@@ -683,7 +764,9 @@ export default function Studio({
                   equation: "公式编辑器",
                   graph: "函数绘图",
                   library: "教学素材",
-                  calc:"SymPy 数学计算",notes:"分页笔记",lab: "数学实验室",
+                  calc: "SymPy 数学计算",
+                  notes: "分页笔记",
+                  lab: "数学实验室",
                   tools: "绘图工具",
                   docs: "文档与导出",
                   settings: "工作台设置",
@@ -701,8 +784,16 @@ export default function Studio({
                 </div>
               }
             >
-              {panel==='notes'?<div className="nb-anchor" ref={NB}/>:panel==='calc'?<Calc key={JSON.stringify(seed)} seed={seed} insert={insertCalc}/>:["equation", "graph", "library"].includes(panelKey) &&
-              activeTab === panelKey ? (
+              {panel === "notes" ? (
+                <div className="nb-anchor" ref={NB} />
+              ) : panel === "calc" ? (
+                <Calc
+                  key={JSON.stringify(seed)}
+                  seed={seed}
+                  insert={insertCalc}
+                />
+              ) : ["equation", "graph", "library"].includes(panelKey) &&
+                activeTab === panelKey ? (
                 children(panel, close)
               ) : (
                 <div className="mb-body">
@@ -728,7 +819,8 @@ export default function Studio({
                       ))}
                       <h4>文档范围</h4>
                       <p>
-                        无限画布可保存为 .excalidraw 文件。分页与 PDF 操作请打开笔记。
+                        无限画布可保存为 .excalidraw 文件。分页与 PDF
+                        操作请打开笔记。
                       </p>
                     </>
                   )}

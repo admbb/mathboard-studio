@@ -1,7 +1,7 @@
 /** Prefer the nearest free area of the viewport. Never move existing objects. */
 export function freePosition(api, x, y, width, height) {
   const { zoom } = api.getAppState();
-  const boxes = api.getSceneElements().filter(e=>!e.customData?.nbPage);
+  const boxes = api.getSceneElements().filter((e) => !e.customData?.nbPage);
   const d = 24 / zoom.value;
   const fits = (a, b) =>
     !boxes.some(
