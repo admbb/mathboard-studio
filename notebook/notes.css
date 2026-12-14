@@ -1,0 +1,26 @@
+.nb-anchor{display:flex;flex-direction:column;min-height:0;flex:1}.nb-list{min-height:210px;flex:auto;overflow:auto;position:relative;overscroll-behavior:contain;contain:layout paint}
+.nb-row{display:flex;align-items:center;background:var(--soft);border:1px solid var(--rule);border-radius:10px;padding:5px}
+.nb-row.current{background:var(--tint);border-color:var(--accent)}
+.nb-row input{width:17px;height:17px;flex:none}
+#excalimath .nb-row .page-hit{display:flex;align-items:center;flex:1;height:100%;text-align:left;gap:10px;background:none;border:none;overflow:hidden;padding:2px}
+.page-hit img{width:62px;height:72px;object-fit:contain;filter:drop-shadow(0 1px 2px #0002)}
+.page-hit small{display:block;color:var(--mute)}
+.nb-row.grid .page-hit{flex-direction:column;justify-content:center}
+.grid .page-hit img{width:120px;height:108px}
+#excalimath .notebook{overflow-y:auto;overscroll-behavior:contain}
+.notebook>*{flex-shrink:0!important}
+.notebook input[hidden]{display:none!important}
+.notebook details>summary{margin-bottom:4px}
+.note-grid{position:fixed;inset:0;z-index:26;background:var(--paper);padding:16px;display:flex;flex-direction:column;gap:12px}
+.note-grid .pair{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.nb-text,.nb-mask{position:fixed;z-index:2;overflow:hidden}
+.nb-mask{pointer-events:none;box-shadow:0 0 0 200vw #849a9b3d}
+.nb-text{line-height:1;user-select:text;touch-action:auto;cursor:text}
+.nb-text :is(span,br){position:absolute;color:transparent;white-space:pre;transform-origin:0 0}
+.nb-text ::selection{background:#73bba968}
+#excalimath .geo-mini button{white-space:nowrap}
+@media(max-width:549px){#excalimath .mb-rail:not([hidden]){display:flex;gap:0;justify-content:space-evenly}#excalimath .mb-rail>.mb-btn,#excalimath .mb-rail>.gg-entry{flex:1 1 0;min-width:0!important;width:auto;padding-inline:0}}
+@media(max-width:1050px),(pointer:coarse){body:has(.notebook) .note-float{display:none}}
+@media(max-height:500px){.note-float{bottom:62px!important}}
+.notebook .nb-list{height:240px;flex:0 0 240px}
+.note-grid .nb-list{flex:1 1 0;min-height:0}

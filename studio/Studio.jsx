@@ -72,6 +72,7 @@ const presets = [
   ["作业批改", CheckCheck, "selection freedraw eraser text arrow image"],
 ];
 import '../calc/calc.css'
+import Notebook from '../notebook/Notebook'
 const Calc=React.lazy(()=>import('../calc/Calc'))
 const panels = {
   calc:[Calculator,'计算'],
@@ -249,6 +250,10 @@ export default function Studio({
     window.addEventListener('mb-calc',send);window.addEventListener('contextmenu',menu,true);window.addEventListener('pointerdown',dismiss,true)
     return()=>{window.removeEventListener('mb-calc',send);window.removeEventListener('contextmenu',menu,true);window.removeEventListener('pointerdown',dismiss,true)}
   },[mode,api])
+  const [nbHost,NB]=useState(null),[noting,N]=useState(false)
+  const showNotes=()=>{N(true);update({panel:'notes'})}
+  const openPanel=id=>{if(!id)N(false);update({panel:id})}
+  useEffect(()=>{if(panel==='notes')N(true)},[panel])
   const show = panel && !focus && !geo;
   const nativeProps =
     !!info.props && layout.props !== false && !compact && !focus && !geo;
@@ -644,6 +649,7 @@ export default function Studio({
           </span>
         </footer>
       )}
+      <Guard close={close}><Notebook api={api} host={nbHost} active={noting&&!focus} show={showNotes} close={close} openMer={openMer} openPanel={openPanel} geo={geo} mer={mer} compact={compact} side={side}/></Guard>
       {popup&&<div className="calc-menu" style={{left:popup.x,top:popup.y}}><button onClick={()=>launchCalc(popup.expr)}>SymPy 计算</button><button onClick={()=>launchCalc(popup.expr,'verify')}>等价验证</button></div>}
       {nativeProps && (
         <>
@@ -695,7 +701,7 @@ export default function Studio({
                 </div>
               }
             >
-              {panel==='calc'?<Calc key={JSON.stringify(seed)} seed={seed} insert={insertCalc}/>:["equation", "graph", "library"].includes(panelKey) &&
+              {panel==='notes'?<div className="nb-anchor" ref={NB}/>:panel==='calc'?<Calc key={JSON.stringify(seed)} seed={seed} insert={insertCalc}/>:["equation", "graph", "library"].includes(panelKey) &&
               activeTab === panelKey ? (
                 children(panel, close)
               ) : (

@@ -3,6 +3,7 @@ const dir = process.argv.includes("--deploy")
   ? "../usr/share/nginx/html/"
   : "studio/preview/";
 const stamp = Date.now();
+fs.writeFileSync('notebook/worker.inline.js','export default '+JSON.stringify(fs.readFileSync('node_modules/pdfjs-dist/build/pdf.worker.min.mjs','utf8')))
 require("esbuild").buildSync({
   nodePaths: [__dirname + "/node_modules"],
   entryPoints: ["entry.jsx"],
