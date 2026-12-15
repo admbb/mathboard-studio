@@ -1,3 +1,4 @@
+import Objects from "../sdk/Objects";
 import React, { useState, useEffect, useLayoutEffect } from "react";
 import {
   Calculator,
@@ -533,7 +534,7 @@ export default function Studio({
             </div>
           </div>
           <Switch />
-          <div className="mb-actions">
+          <div className="mb-actions"><Objects api={api}/>
             <Btn
               i={Focus}
               only

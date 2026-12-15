@@ -1,0 +1,25 @@
+.mo-box,.mo-bar,.mo-screen{position:fixed;z-index:1300;box-sizing:border-box;font:14px/1.4 system-ui;color:#1a2b46;--mo-bg:white;--mo-soft:#edf2f9;--mo-line:#dbe3ef}
+.mo-box{background:white;outline:2px solid #2563cc}
+.mo-full{box-shadow:0 0 0 100vh var(--mo-bg)}
+.mo-host,.mo-host>* ,.mo-ink{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border:none}
+.mo-ink{touch-action:none}
+.mo-alert{position:absolute;inset:0;display:grid;place-content:center;background:var(--mo-bg)}
+.mo-bar,.mo-dialog,.mo-more{background:var(--mo-bg);border:1px solid var(--mo-line);border-radius:16px;padding:5px;box-shadow:0 6px 32px #19396424}
+.mo-bar{display:flex;align-items:center;z-index:1301;max-width:calc(100vw - 10px);flex-wrap:wrap;justify-content:center}
+.mo-more{display:flex;gap:4px;align-items:center;flex-wrap:wrap;max-height:38vh;overflow:auto;max-width:min(430px,85vw);width:100%}
+.mo-more b,.mo-more small{width:100%;padding:6px;overflow-wrap:anywhere}
+.mo-bar button,.mo-screen button,.mo-alert button,#excalimath button.mo-add,.top button.mo-add{cursor:pointer;background:none;color:inherit;border:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:6px 10px;font-size:14px;min-height:44px;min-width:44px;border-radius:10px;touch-action:manipulation}
+.mo-bar button:hover,.mo-screen button:hover,.mo-alert button:hover,#excalimath .mo-add:hover{background:var(--mo-soft)}
+.mo-bar button[aria-pressed=true],.mo-screen button.mo-ok{background:#2163ce;color:white}
+.mo-screen{inset:0;background:#10203b4d;display:grid;place-items:center;z-index:5000}
+.mo-dialog{width:min(490px,95vw);box-sizing:border-box;max-height:90dvh;overflow:auto;padding:20px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.mo-dialog>div{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mo-dialog input:not([type=checkbox]),.mo-dialog select,.mo-more select{min-width:0;max-width:100%;border:1px solid var(--mo-line);border-radius:9px;background:var(--mo-soft);color:inherit;padding:9px;font:inherit;min-height:42px;box-sizing:border-box}
+.mo-dialog div input,.mo-dialog select{max-width:55%!important}
+.mo-dialog button{overflow-wrap:anywhere;flex-shrink:0}
+.mo-dialog div button:first-child{flex-shrink:1}
+.mo-dialog small,.mo-more small{opacity:.8}
+.mo-dialog p{color:#c83737;margin:0}
+@media(max-width:1360px){.mo-add span{display:none!important}}
+@media(max-width:620px){.mo-bar button{padding:4px 6px}.top button.mo-add,#excalimath button.mo-add{padding:3px;min-width:32px}.top .name{max-width:13vw}}
+@media(prefers-color-scheme:dark){.mo-bar,.mo-screen,.mo-box{--mo-bg:#202839;--mo-soft:#333e51;--mo-line:#414e66;color:#ebf0fc}}
