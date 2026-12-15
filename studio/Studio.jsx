@@ -55,6 +55,11 @@ import { modify, uid } from "../notebook/model";
 import { plugins, validate, card as objectCard } from "../sdk/core";
 import { storeFile } from "../sdk/media";
 import { GeoTool } from "../src/geo/GeoTool";
+import StatusPill from "../core/StatusPill";
+import { setSaveSyncStatus } from "../core/status";
+import { getFlags } from "../core/flags";
+import { getV2Db } from "../core/db";
+import { createRevision } from "../core/history";
 import "./tokens.css";
 import "./work.css";
 const list = {
@@ -375,9 +380,50 @@ export default function Studio({
   useEffect(() => {
     let prev = "",
       lastTool = "",
-      frame;
+      frame,
+      v2SaveTimer,
+      lastElementsRef = api.getSceneElements();
     const resize = () => setSize([innerWidth, innerHeight]);
     window.addEventListener("resize", resize);
+    const scheduleV2Mirror = (elements) => {
+      if (!getFlags().offlineSyncV2 || elements === lastElementsRef) return;
+      lastElementsRef = elements;
+      clearTimeout(v2SaveTimer);
+      setSaveSyncStatus("saving");
+      v2SaveTimer = setTimeout(async () => {
+        try {
+          const db = getV2Db();
+          const curEls = api.getSceneElements();
+          const sceneName = api.getAppState().name || "无限画布";
+          const now = Date.now();
+          await db.put("notebooks", {
+            id: "infinite-board-main",
+            schemaVersion: 2,
+            title: sceneName,
+            mode: "infinite",
+            activePageId: "infinite-canvas",
+            pageIds: ["infinite-canvas"],
+            revision: 1,
+            createdAt: now,
+            updatedAt: now,
+            deletedAt: null,
+          });
+          await db.put("pages", {
+            id: "infinite-canvas",
+            documentId: "infinite-board-main",
+            order: 0,
+            paper: "空白",
+            items: curEls,
+            revision: 1,
+            updatedAt: now,
+            deletedAt: null,
+          });
+          setSaveSyncStatus("saved_local");
+        } catch {
+          setSaveSyncStatus("error", { detail: "画布本地索引保存失败" });
+        }
+      }, 900);
+    };
     function sync() {
       const s = api.getAppState(),
         tool = s.activeTool.type,
@@ -415,7 +461,8 @@ export default function Studio({
         );
       }
     }
-    const schedule = () => {
+    const schedule = (elements) => {
+      if (Array.isArray(elements)) scheduleV2Mirror(elements);
       if (!frame)
         frame = requestAnimationFrame(() => {
           frame = 0;
@@ -433,6 +480,7 @@ export default function Studio({
       off?.();
       obs.disconnect();
       cancelAnimationFrame(frame);
+      clearTimeout(v2SaveTimer);
       window.removeEventListener("resize", resize);
     };
   }, [api]);
@@ -900,6 +948,30 @@ export default function Studio({
             </div>
           </div>
           <Switch />
+          <StatusPill
+            compact={small || compact}
+            onClick={async () => {
+              if (!getFlags().offlineSyncV2) return;
+              try {
+                const db = getV2Db();
+                const rev = await createRevision(db, {
+                  documentId: "infinite-board-main",
+                  trigger: "manual",
+                  title: "无限画布检查点",
+                  summary: `检查点：${api.getSceneElements().length} 个画布元素`,
+                  snapshot: {
+                    mode: "infinite",
+                    elements: api.getSceneElements(),
+                  },
+                });
+                setSaveSyncStatus("saved_local", {
+                  detail: `已创建画布检查点 #${rev.revision}`,
+                });
+              } catch {
+                setSaveSyncStatus("error");
+              }
+            }}
+          />
           <div className="mb-actions">
             <Objects api={api} />
             <Btn

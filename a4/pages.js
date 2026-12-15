@@ -4,6 +4,11 @@ import { uid, mm, formats, paperSVG } from "../notebook/model";
 import { svgToDataUrl } from "../src/core/elementFactory";
 import { sha256Hex } from "../sdk/hash";
 import { drawShapeCanvas, isShape } from "./shapes";
+import { getFlags } from "../core/flags";
+import { getV2Db } from "../core/db";
+import { mirrorA4DocumentToV2 } from "../core/migrate";
+import { createRevision, listRevisions, moveToTrash } from "../core/history";
+import { setSaveSyncStatus } from "../core/status";
 
 export const W = 210 * mm,
   H = 297 * mm;
@@ -89,6 +94,8 @@ export async function load(id) {
 }
 
 let chain = Promise.resolve();
+const lastAutoCheckpointAt = new Map();
+
 export function save(doc, previous) {
   const { pages, ...info } = doc,
     updated = Date.now();
@@ -117,6 +124,29 @@ export function save(doc, previous) {
     catalogCache = nextCatalog;
     writes.push(["catalog", nextCatalog], ["recent", doc.id]);
     await setMany(writes);
+    if (getFlags().offlineSyncV2) {
+      try {
+        const db = getV2Db();
+        await mirrorA4DocumentToV2(db, { ...doc, updatedAt: updated });
+        const now = Date.now();
+        const lastCp = lastAutoCheckpointAt.get(doc.id) || 0;
+        if (!lastCp || now - lastCp > 120000) {
+          const revs = await listRevisions(db, doc.id);
+          if (!revs.length || now - lastCp > 120000) {
+            lastAutoCheckpointAt.set(doc.id, now);
+            await createRevision(db, {
+              documentId: doc.id,
+              trigger: "autosave",
+              actor: "teacher",
+              summary: `自动检查点（${pages.length} 页）`,
+              snapshot: doc,
+            });
+          }
+        }
+      } catch {
+        // Non-fatal V2 mirror failure must never break legacy save
+      }
+    }
   });
   chain = work.catch(() => {});
   return work;
@@ -149,13 +179,32 @@ export async function deleteBook(id) {
     const docs = (await shelf(true)).filter((b) => b.id !== id);
     const keysToDelete = ["book:" + id];
     const candidateSources = new Set();
+    let trashPages = [];
     if (manifest?.ids) {
       const removedPages = await Promise.all(
         manifest.ids.map((pid) => get("page:" + id + ":" + pid)),
       );
+      trashPages = removedPages.filter(Boolean);
       for (let i = 0; i < manifest.ids.length; i++) {
         keysToDelete.push("page:" + id + ":" + manifest.ids[i]);
         if (removedPages[i]?.source) candidateSources.add(removedPages[i].source);
+      }
+    }
+    if (getFlags().offlineSyncV2 && manifest) {
+      try {
+        const db = getV2Db();
+        await moveToTrash(db, {
+          kind: "notebook",
+          documentId: id,
+          title: manifest.title || "已删除笔记",
+          payload: { ...manifest, pages: trashPages },
+        });
+        const existingNb = await db.get("notebooks", id);
+        if (existingNb) {
+          await db.put("notebooks", { ...existingNb, deletedAt: Date.now() });
+        }
+      } catch {
+        // Non-fatal trash backup error
       }
     }
     if (candidateSources.size) {

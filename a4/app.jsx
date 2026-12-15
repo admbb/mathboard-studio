@@ -95,6 +95,12 @@ import { formula } from "./formula";
 import { Mer } from "../Mer";
 import FormulaModal from "./FormulaModal";
 import { createA4Collab, parseRoomId } from "./collab";
+import StatusPill from "../core/StatusPill";
+import { setSaveSyncStatus } from "../core/status";
+import { getFlags } from "../core/flags";
+import { getV2Db } from "../core/db";
+import { migrateLegacyIdbKeyval } from "../core/migrate";
+import { createRevision, listRevisions } from "../core/history";
 import {
   SHAPE_TYPES,
   isShape,
@@ -1027,17 +1033,22 @@ function App() {
   function executeSave(next, previous) {
     last.current = next;
     S("正在保存");
+    setSaveSyncStatus("saving");
     return save(next, previous === saved.current ? previous : null)
       .then(() => {
         saved.current = next;
         if (pendingDoc.current?.next === next) pendingDoc.current = null;
         setDirty(false);
-        if (last.current === next) S("已保存至本机");
+        if (last.current === next) {
+          S("已保存至本机");
+          setSaveSyncStatus("saved_local");
+        }
       })
       .catch(() => {
         setDirty(false);
         E("本机存储不足，尚未保存。请导出 PDF 或 .mathnote。");
         S("保存失败");
+        setSaveSyncStatus("error", { detail: "本地保存失败" });
       });
   }
 
@@ -1216,6 +1227,9 @@ function App() {
     (async () => {
       const id = await get("recent");
       await reset(id ? await load(id) : book());
+      if (getFlags().offlineSyncV2) {
+        migrateLegacyIdbKeyval(getV2Db(), { get }).catch(() => {});
+      }
     })().catch((e) => E("打开笔记失败：" + e.message));
   }, []);
 
@@ -2487,6 +2501,27 @@ function App() {
               {doc.title}
             </button>
           )}
+          <StatusPill
+            compact
+            onClick={() =>
+              run(async () => {
+                if (!getFlags().offlineSyncV2 || !docRef.current) return;
+                const db = getV2Db();
+                const rev = await createRevision(db, {
+                  documentId: docRef.current.id,
+                  trigger: "manual",
+                  title: "手动检查点",
+                  summary: `保存第 ${idx + 1}/${docRef.current.pages.length} 页检查点`,
+                  snapshot: docRef.current,
+                });
+                const total = (await listRevisions(db, docRef.current.id)).length;
+                S("已保存至本机");
+                setSaveSyncStatus("saved_local", {
+                  detail: `已创建检查点 #${rev.revision}（共 ${total} 个版本）`,
+                });
+              })
+            }
+          />
         </div>
         <div className="group pens">
           {tools.map(([k, name, icon]) => (

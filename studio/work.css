@@ -473,7 +473,11 @@ body.mb:has(.Modal) .mb-foot {
 }
 @media (max-width: 690px) {
   .mb-head {
-    padding: 0 8px;
+    padding: 0 6px;
+    gap: 3px;
+  }
+  .mb-brand {
+    gap: 6px;
   }
   .mb-logo b,
   .mb-actions button:nth-child(2) {
@@ -591,6 +595,18 @@ body.mb:has(.Modal, .dropdown-menu, .context-menu, .sidebar) .mb-start {
   #excalimath .mb-start button {
     padding: 6px;
     font-size: 12px;
+  }
+  .mb-head {
+    padding: 0 4px;
+    gap: 2px;
+  }
+  .mb-logo svg {
+    width: 24px;
+    height: 24px;
+  }
+  .mb-v2-status {
+    padding: 2px 5px !important;
+    min-height: 24px !important;
   }
 }
 @media (pointer: coarse) {
