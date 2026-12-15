@@ -60,8 +60,17 @@ const TASK_STATUS_LABEL: Record<string, string> = {
   unknown: "状态未知",
 };
 
-function sanitizeDisplayText(text: string): string {
-  return String(text || "").replace(/```excalidraw-actions[\s\S]*?```/gi, "\n[已生成画布预览操作]").trim();
+function sanitizeDisplayText(text: string, role?: string): string {
+  const raw = String(text || "");
+  if (role === "user") {
+    const marker = "[教师请求]\n";
+    const idx = raw.lastIndexOf(marker);
+    if (idx >= 0) {
+      const clean = raw.slice(idx + marker.length).trim();
+      if (clean) return clean;
+    }
+  }
+  return raw.replace(/```excalidraw-actions[\s\S]*?```/gi, "\n[已生成画布预览操作]").trim();
 }
 
 export default function WorkspacePanel({
@@ -387,10 +396,13 @@ export default function WorkspacePanel({
   }, [open, isolated]);
 
   useEffect(() => {
-    if (!open || isolated || !activeSessionId || sessionState !== "working") return;
+    const isActiveTurn = ["working", "running", "in_progress", "queued", "dispatched"].includes(
+      sessionState,
+    );
+    if (!open || isolated || !activeSessionId || !isActiveTurn) return;
     const timer = setInterval(() => {
       loadSession(activeSessionId);
-    }, 1800);
+    }, 1500);
     return () => clearInterval(timer);
   }, [open, isolated, activeSessionId, sessionState]);
 
@@ -1202,7 +1214,7 @@ export default function WorkspacePanel({
                   ) : (
                     messages.map((m) => (
                       <div key={m.id} className={`orca-msg ${m.role === "user" ? "user" : "assistant"}`}>
-                        {sanitizeDisplayText(m.text)}
+                        {sanitizeDisplayText(m.text, m.role)}
                       </div>
                     ))
                   )}

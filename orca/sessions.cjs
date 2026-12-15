@@ -359,7 +359,8 @@ function createSessionManager({ dataDir, cli, registry, artifacts, actionQueue, 
     const byId = new Map();
 
     for (const r of localRows) {
-      byId.set(cli.helpers.bareSessionId(r.id), { ...r });
+      const cleanId = cli.helpers.bareSessionId(r.id);
+      byId.set(cleanId, { ...r, id: cleanId, orcaSessionId: cleanId });
     }
     for (const live of liveAgents) {
       const id = cli.helpers.bareSessionId(live.orcaSessionId);
@@ -437,8 +438,11 @@ function createSessionManager({ dataDir, cli, registry, artifacts, actionQueue, 
 
     const outcome = launchRes.launch?.outcome || launchRes.outcome || {};
     const rawHandle =
-      outcome.handle ||
       launchRes.orcaSessionId ||
+      launchRes.launch?.orcaSessionId ||
+      outcome.orcaSessionId ||
+      outcome.sessionId ||
+      outcome.handle ||
       launchRes.sessionId ||
       launchRes.id ||
       launchRes.agentTerminalHandle ||
@@ -482,12 +486,65 @@ function createSessionManager({ dataDir, cli, registry, artifacts, actionQueue, 
       state: session.state,
     });
 
+    if (kind === "chat" && payload.waitAsync !== false && !sessionId.startsWith("pending_")) {
+      watchSessionUntilSettled(sessionId, environment, task?.taskId || null);
+    }
+
     return {
       session,
       task: task ? taskMgr.getTask(task.taskId) : null,
       launch: launchRes,
       screenshotArtifactId: screenshotArtifact?.id || null,
     };
+  }
+
+  function watchSessionUntilSettled(sessionId, environment, taskId) {
+    let attempts = 0;
+    const maxAttempts = 60;
+    const step = async () => {
+      attempts += 1;
+      try {
+        const readRes = await cli.readAgent(sessionId, { limit: 40, environment }).catch(() => null);
+        const entries = Array.isArray(readRes?.entries) ? readRes.entries : [];
+        const hasAssistant = entries.some((e) => e?.role === "assistant" && String(e?.text || "").trim());
+        const rawState = String(readRes?.state || "");
+        const stillBusy = ["working", "running", "in_progress", "queued"].includes(rawState);
+        if (hasAssistant || (!stillBusy && rawState && rawState !== "unknown")) {
+          const newBatches = ingestAssistantMessages(sessionId, entries);
+          const finalState =
+            newBatches.length > 0
+              ? "waiting_confirm"
+              : rawState || (hasAssistant ? "done" : "working");
+          const lastAssistant = [...entries]
+            .reverse()
+            .find((e) => e.role === "assistant")?.text;
+          upsertSession({
+            id: sessionId,
+            orcaSessionId: readRes?.orcaSessionId || sessionId,
+            state: finalState,
+            lastAssistantMessage: lastAssistant || "",
+          });
+          if (taskId && taskMgr) {
+            if (finalState === "waiting_confirm") {
+              taskMgr.transition(taskId, "waiting_approval", {
+                operations: newBatches.flatMap((b) => b.operations || []),
+              });
+            } else if (finalState === "done" || hasAssistant) {
+              taskMgr.transition(taskId, "succeeded");
+            }
+          }
+          onEvent?.("session:status", { sessionId, taskId, state: finalState });
+          for (const b of newBatches) onEvent?.("action:pending", b);
+          if (!stillBusy) return;
+        }
+      } catch {}
+      if (attempts < maxAttempts) {
+        const t = setTimeout(step, 1500);
+        if (typeof t.unref === "function") t.unref();
+      }
+    };
+    const t0 = setTimeout(step, 1200);
+    if (typeof t0.unref === "function") t0.unref();
   }
 
   async function pollWaitAndSync(sessionId, requestId, environment) {
@@ -653,12 +710,22 @@ function createSessionManager({ dataDir, cli, registry, artifacts, actionQueue, 
 
     const updated = upsertSession({
       id: sessionId,
-      orcaSessionId: readRes?.orcaSessionId || sessionId,
+      orcaSessionId: cli.helpers.bareSessionId(readRes?.orcaSessionId || sessionId),
       agentId: readRes?.agent || stored?.agentId || "codex",
       kind: readRes?.kind || stored?.kind || "chat",
       state: liveState,
       environment: env,
     });
+
+    if (stored?.taskId && taskMgr && (liveState === "done" || liveState === "waiting_confirm")) {
+      const curTask = taskMgr.getTask(stored.taskId);
+      if (curTask && ["created", "queued", "dispatched", "running"].includes(curTask.status)) {
+        taskMgr.transition(
+          stored.taskId,
+          liveState === "waiting_confirm" ? "waiting_approval" : "succeeded",
+        );
+      }
+    }
 
     const messages = entries.length
       ? entries.map((e, i) => ({

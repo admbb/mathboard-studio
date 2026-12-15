@@ -38,16 +38,22 @@ function assertSafeAgentId(id) {
   return s;
 }
 
-function toOrcaSessionArg(sessionId) {
-  const s = String(sessionId || "").trim();
-  if (!/^(?:orca_session_id:)?[a-zA-Z0-9:_-]{4,128}$/.test(s) || s.startsWith("-")) {
-    throw new SecurityError("Orca Session ID 格式无效", 400, "INVALID_SESSION");
+function bareSessionId(sessionId) {
+  let s = String(sessionId || "").trim();
+  s = s.replace(/^orca_session_id:/, "");
+  s = s.replace(/^structured-agent-session-/, "");
+  if (/^[0-9a-f-]{36}:[0-9a-f-]{36}$/i.test(s)) {
+    s = s.split(":")[0];
   }
-  return s.startsWith("orca_session_id:") ? s : "orca_session_id:" + s;
+  return s;
 }
 
-function bareSessionId(sessionId) {
-  return String(sessionId || "").trim().replace(/^orca_session_id:/, "");
+function toOrcaSessionArg(sessionId) {
+  const s = bareSessionId(sessionId);
+  if (!/^[a-zA-Z0-9:_-]{4,128}$/.test(s) || s.startsWith("-")) {
+    throw new SecurityError("Orca Session ID 格式无效", 400, "INVALID_SESSION");
+  }
+  return "orca_session_id:" + s;
 }
 
 function assertSafeEnvSelector(env) {
