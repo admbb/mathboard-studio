@@ -63,7 +63,7 @@
 #excalimath
   :is(.calc, .notebook, .note-float, .geo-mini, .note-grid)
   button.primary {
-  background: #24645e;
+  background: #2065ce;
   color: white;
 }
 #excalimath :is(.calc, .notebook, .note-float, .geo-mini) button:disabled {

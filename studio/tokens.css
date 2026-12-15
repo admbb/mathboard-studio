@@ -1,11 +1,11 @@
 body.mb {
   --paper: #fff;
-  --soft: #f4f6f6;
-  --ink: #212a2a;
-  --mute: #606b6c;
-  --rule: #dde3e3;
-  --accent: #23665f;
-  --tint: #deefeb;
+  --soft: #f3f5f9;
+  --ink: #202939;
+  --mute: #606d80;
+  --rule: #dee4ed;
+  --accent: #165ec4;
+  --tint: #e5efff;
   --shade: 0 3px 14px #1b353510, 0 1px 3px #1b35350a;
   --radius: 8px;
   --top: 58px;
@@ -15,13 +15,13 @@ body.mb {
   --font: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 body.mb[data-night="true"] {
-  --paper: #202426;
-  --soft: #292f31;
-  --ink: #ebf0f0;
-  --mute: #afbaba;
-  --rule: #3b4344;
-  --accent: #98d5c7;
-  --tint: #284943;
+  --paper: #1f2530;
+  --soft: #292f3b;
+  --ink: #edf2fc;
+  --mute: #acb7cb;
+  --rule: #3a4455;
+  --accent: #91bfff;
+  --tint: #223f63;
   --shade: 0 4px 14px #0003;
   color-scheme: dark;
 }
@@ -48,7 +48,7 @@ body.mb .excalidraw .Modal__content {
   font-family: var(--font);
 }
 body.mb .excalidraw .collab-button {
-  background: #266960 !important;
+  background: #2065ce !important;
   color: white !important;
 }
 body.mb .excalidraw .ToolIcon__icon {

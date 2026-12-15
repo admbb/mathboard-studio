@@ -21,6 +21,7 @@ import {
 import { bindInk, ink, recolor } from "./ink";
 import "./notes.css";
 import Write from "./Write";
+import { Desk } from "./Desk";
 import Shelf, { remember, resume } from "./Shelf";
 const pdf = () => import("./pdf");
 const tick = () =>
@@ -103,13 +104,14 @@ function Navigator({
   move,
   grid,
   rename,
+  strip = false,
 }) {
   const [top, T] = useState(0),
     [size, S] = useState([300, 460]),
     ref = useRef(),
     drag = useRef();
   const cols = grid ? Math.max(1, Math.floor(size[0] / 195)) : 1,
-    h = grid ? 198 : 92;
+    h = grid ? 198 : strip ? 126 : 92;
   const start = Math.max(0, Math.floor(top / h) - 1) * cols,
     end = (Math.ceil((top + size[1]) / h) + 1) * cols;
   useEffect(() => {
@@ -156,7 +158,7 @@ function Navigator({
                 width: 100 / cols + "%",
                 height: h - 5,
               }}
-              draggable
+              draggable={!strip}
               onDragStart={(e) => {
                 drag.current = p.id;
                 e.dataTransfer.setData("text/plain", p.id);
@@ -171,18 +173,20 @@ function Navigator({
               }}
               onDragEnd={() => (drag.current = null)}
             >
-              <input
-                type="checkbox"
-                aria-label={"选择第" + (i + 1) + "页"}
-                checked={marked.includes(p.id)}
-                onChange={() =>
-                  mark(
-                    marked.includes(p.id)
-                      ? marked.filter((id) => id !== p.id)
-                      : [...marked, p.id],
-                  )
-                }
-              />
+              {!strip && (
+                <input
+                  type="checkbox"
+                  aria-label={"选择第" + (i + 1) + "页"}
+                  checked={marked.includes(p.id)}
+                  onChange={() =>
+                    mark(
+                      marked.includes(p.id)
+                        ? marked.filter((id) => id !== p.id)
+                        : [...marked, p.id],
+                    )
+                  }
+                />
+              )}
               <button
                 className="page-hit"
                 onClick={() => go(p)}
@@ -191,9 +195,16 @@ function Navigator({
                 <Thumb p={p} api={api} />
                 <span>
                   {s.star ? "★ " : ""}
-                  {i + 1} · {s.name || s.format}
+                  {strip
+                    ? "第 " + (s.order + 1) + " 页"
+                    : i + 1 + " · " + (s.name || s.format)}
                   <small>
-                    {Math.round(p.width / mm)} × {Math.round(p.height / mm)} mm
+                    {strip
+                      ? s.name || s.format
+                      : Math.round(p.width / mm) +
+                        " × " +
+                        Math.round(p.height / mm) +
+                        " mm"}
                   </small>
                 </span>
               </button>
@@ -915,6 +926,19 @@ export default function Notebook({
     A("");
     show();
   }
+  const visible =
+    active && !suspended && p
+      ? rows.filter((t) => {
+          const b = box(api, t);
+          return (
+            b.left + b.width >= 0 &&
+            b.top + b.height >= 0 &&
+            b.left < innerWidth &&
+            b.top < innerHeight &&
+            (view !== "单页" || t.id === p.id)
+          );
+        })
+      : [];
   const panel = (
     <div className="notebook mb-body">
       {p && (
@@ -1407,6 +1431,7 @@ export default function Notebook({
       {host && createPortal(panel, host)}
       {shelf && host && (
         <Shelf
+          preview={(page) => <Thumb api={api} p={page} />}
           all={all}
           close={() => setShelf(false)}
           open={(dest) => {
@@ -1435,39 +1460,43 @@ export default function Notebook({
         document.querySelector("#root .excalidraw__canvas-wrapper") &&
         createPortal(
           <div className="nb-edges">
-            {rows
-              .filter((t) => {
-                const b = box(api, t);
-                return (
-                  b.left + b.width >= 0 &&
-                  b.top + b.height >= 0 &&
-                  b.left < innerWidth &&
-                  b.top < innerHeight &&
-                  (view !== "单页" || t.id === p.id)
-                );
-              })
-              .map((t) => {
-                const b = box(api, t),
-                  s = api.getAppState();
-                return (
-                  <div
-                    key={t.id}
-                    className={"nb-edge " + (view === "单页" ? "single" : "")}
-                    style={{
-                      ...b,
-                      left: b.left - s.offsetLeft,
-                      top: b.top - s.offsetTop,
-                    }}
-                  >
-                    <span>{meta(t).order + 1}</span>
-                  </div>
-                );
-              })}
+            {immersive && (
+              <Desk api={api} rects={visible.map((t) => box(api, t))} />
+            )}
+            {visible.map((t) => {
+              const b = box(api, t),
+                s = api.getAppState();
+              return (
+                <div
+                  key={t.id}
+                  className={"nb-edge " + (view === "单页" ? "single" : "")}
+                  style={{
+                    ...b,
+                    left: b.left - s.offsetLeft,
+                    top: b.top - s.offsetTop,
+                  }}
+                >
+                  <span>{meta(t).order + 1}</span>
+                </div>
+              );
+            })}
           </div>,
           document.querySelector("#root .excalidraw__canvas-wrapper"),
         )}
       {immersive && active && p && !geo && !mer && (
         <Write
+          renderPages={(stars, onPage) => (
+            <Navigator
+              api={api}
+              rows={stars ? rows.filter((q) => meta(q).star) : rows}
+              current={p.id}
+              marked={[]}
+              go={onPage}
+              move={move}
+              rename={rename}
+              strip
+            />
+          )}
           api={api}
           exit={leaveWriting}
           rows={rows}

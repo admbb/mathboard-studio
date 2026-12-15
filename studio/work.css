@@ -155,7 +155,7 @@ body.mb #root .excalidraw-ui-top-right .UserList {
   padding: 7px;
 }
 #excalimath .mb-actions button:last-child {
-  background: #24645e;
+  background: #2065ce;
   color: #fff;
   margin-left: 6px;
   padding-inline: 14px;
@@ -328,7 +328,7 @@ body.mb #root .excalidraw-ui-top-right .UserList {
   min-height: 0;
 }
 #excalimath .ml .tile .star {
-  color: #24645e;
+  color: #2065ce;
 }
 #excalimath .ml .cards {
   grid-template-columns: repeat(auto-fill, minmax(min(142px, 100%), 1fr));
@@ -362,7 +362,7 @@ body.mb #root .excalidraw-ui-top-right .UserList {
 }
 #excalimath #mer button.on,
 #excalimath .gg-layer button.hot {
-  background: #24645e;
+  background: #2065ce;
   color: white;
 }
 #excalimath #mer small,
@@ -585,7 +585,7 @@ body.mb:has(.Modal, .dropdown-menu, .context-menu, .sidebar) .mb-start {
 }
 #excalimath .mb-start button:first-child {
   color: white;
-  background: #24645e;
+  background: #2065ce;
 }
 #excalimath .mb-start button:hover {
   color: var(--accent);

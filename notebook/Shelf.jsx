@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { BookOpen, Pin, FolderInput, Search } from "lucide-react";
+import { LayoutGrid, List, Pin, FolderInput, Search } from "lucide-react";
 import { meta } from "./model";
 const prefix = "mathboard:book:1:";
 function local(id) {
@@ -30,7 +30,31 @@ export function resume(all, id) {
     all.find((p) => meta(p).book === id)
   );
 }
-export default function Shelf({ all, open, close }) {
+function Preview({ preview, page }) {
+  const node = React.useRef();
+  const [visible, set] = useState(false);
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => set(entry.isIntersecting),
+      { rootMargin: "100px" },
+    );
+    observer.observe(node.current);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <span ref={node} className="nw-sample">
+      {visible && preview(page)}
+    </span>
+  );
+}
+export default function Shelf({ all, open, close, preview }) {
+  const [tiles, layout] = useState(() => {
+    try {
+      return localStorage.getItem("mathboard:shelf") !== "list";
+    } catch {
+      return true;
+    }
+  });
   const [q, query] = useState(""),
     [subject, select] = useState(""),
     [version, bump] = useState(0),
@@ -95,6 +119,21 @@ export default function Shelf({ all, open, close }) {
         <header>
           <strong>我的笔记</strong>
           <small>当前画布 · {books.length} 本</small>
+          <button
+            aria-label={tiles ? "列表视图" : "网格视图"}
+            title={tiles ? "列表视图" : "网格视图"}
+            onClick={() => {
+              try {
+                localStorage.setItem(
+                  "mathboard:shelf",
+                  tiles ? "list" : "grid",
+                );
+              } catch {}
+              layout(!tiles);
+            }}
+          >
+            {tiles ? <List size={20} /> : <LayoutGrid size={20} />}
+          </button>
           <button onClick={close}>关闭书架</button>
         </header>
         <div className="nw-search">
@@ -116,7 +155,7 @@ export default function Shelf({ all, open, close }) {
             ))}
           </select>
         </div>
-        <div className="nw-shelf-list">
+        <div className={"nw-shelf-list" + (tiles ? " nw-tiles" : "")}>
           {matches.map((b) => {
             const dest =
               b.pages.find(
@@ -129,7 +168,7 @@ export default function Shelf({ all, open, close }) {
             return (
               <article key={b.id}>
                 <button className="nw-cover" onClick={() => open(dest)}>
-                  <BookOpen size={24} />
+                  <Preview key={dest.id} page={dest} preview={preview} />
                   <span>
                     <strong>{b.title}</strong>
                     <small>

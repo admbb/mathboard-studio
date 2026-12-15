@@ -544,7 +544,7 @@ export default function Studio({
             />
             <div className="mb-logo">
               <svg viewBox="0 0 32 32" width="31" height="31" fill="none">
-                <rect width="32" height="32" rx="9" fill="#24645e" />
+                <rect width="32" height="32" rx="9" fill="#2065ce" />
                 <path
                   d="M6 23 11 9l5 11 5-11 5 14"
                   stroke="white"
@@ -552,7 +552,7 @@ export default function Studio({
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
-                <circle cx="21" cy="9" r="2.6" fill="#b9e2ce" />
+                <circle cx="21" cy="9" r="2.6" fill="#b6ddff" />
               </svg>
               <b>
                 MathBoard <span>Studio</span>

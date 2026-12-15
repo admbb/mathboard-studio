@@ -48,9 +48,22 @@ export function tx(
   capture = "IMMEDIATELY",
 ) {
   if (api.getAppState().viewModeEnabled) throw Error("当前白板为只读");
-  let rows = api
-    .getSceneElementsIncludingDeleted()
-    .map((e) => updates.get(e.id) || e);
+  let rows = api.getSceneElementsIncludingDeleted().flatMap((e) => {
+    const next = updates.get(e.id);
+    // A freedraw and its clipped SVG have different history schemas.
+    // Keep the tombstone and place the replacement at the same stack position.
+    if (
+      e.type === "freedraw" &&
+      next?.type === "image" &&
+      next.customData?.nbInk
+    ) {
+      return [
+        modify(e, { isDeleted: true }),
+        { ...next, id: uid(), index: null, version: 1 },
+      ];
+    }
+    return next || e;
+  });
   if (added.length)
     rows = background ? [...added, ...rows] : [...rows, ...added];
   const appState = select

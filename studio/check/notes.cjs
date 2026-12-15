@@ -42,6 +42,12 @@ const init = async (b) => {
 };
 async function ink(b) {
   const p = await init(b);
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.on("console", (m) => {
+    if (m.type() === "error" && /TypeError|ReferenceError/.test(m.text()))
+      errors.push(m.text().slice(0, 150));
+  });
   try {
     await p.note("新建笔记");
     await p.waitForTimeout(1000);
@@ -109,6 +115,7 @@ async function ink(b) {
     await p.waitForSelector(".mb-head");
     console.log("reload", await p.scene());
     assert.equal((await p.scene()).length, 4);
+    assert.deepEqual(errors, []);
     console.log("ink PASS");
   } catch (e) {
     await p.snap("notes-error");

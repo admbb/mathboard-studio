@@ -2,8 +2,8 @@ import React, { useEffect, useLayoutEffect, useState, useRef } from "react";
 import {
   ChevronLeft,
   ChevronRight,
-  PenLine,
-  Highlighter,
+  PanelLeft,
+  X,
   Eraser,
   Lasso,
   Hand,
@@ -21,6 +21,8 @@ import {
 } from "lucide-react";
 import { meta, tx, modify } from "./model";
 import "./write.css";
+import "./desk.css";
+import { Nib } from "./Desk";
 const pencils = ["#20252b", "#2356b9", "#c42d3e", "#147459", "#724fbd"];
 const markers = ["#ffda18", "#83dc4e", "#ff859c", "#53caff", "#c595ff"];
 const defaults = {
@@ -80,7 +82,10 @@ export default function Write({
   setLayer,
   side,
   grid,
+  renderPages,
 }) {
+  const [strip, toggleStrip] = useState(false),
+    [stars, onlyStars] = useState(false);
   const [prefs, setPrefs] = useState(load),
     [popup, setPopup] = useState(""),
     [active, setActive] = useState("freedraw"),
@@ -93,7 +98,7 @@ export default function Write({
     width = prefs[prefs.kind + "Width"];
   const root = useRef(),
     latest = useRef();
-  latest.current = { page, go, rows, idx, exit, popup, grid };
+  latest.current = { page, go, rows, idx, exit, popup, grid, strip };
   function update(patch) {
     const next = { ...prefs, ...patch };
     setPrefs(next);
@@ -174,6 +179,7 @@ export default function Write({
         return;
       if (e.key === "Escape") {
         if (latest.current.popup) setPopup("");
+        else if (latest.current.strip) toggleStrip(false);
         else latest.current.exit();
       } else if (e.key === "PageDown" || e.key === "PageUp")
         pageBy(e.key === "PageDown" ? 1 : -1);
@@ -211,6 +217,20 @@ export default function Write({
   useEffect(() => {
     num(String(idx + 1));
   }, [idx]);
+  useLayoutEffect(() => {
+    const body = document.body;
+    body.dataset.pages = String(strip);
+    api.refresh();
+    const tick = requestAnimationFrame(() => {
+      api.refresh();
+      const v = latest.current;
+      if (innerWidth > 720) v.go(v.page);
+    });
+    return () => {
+      cancelAnimationFrame(tick);
+      delete body.dataset.pages;
+    };
+  }, [strip, api]);
   const native = (cmd) => {
     const button = document.querySelector(
       '#root [data-testid="button-' + cmd + '"]',
@@ -266,16 +286,18 @@ export default function Write({
         <div className="nw-tools">
           <Button
             label="钢笔"
-            icon={PenLine}
             on={ink && !marker}
             onClick={() => select("pen")}
-          />
+          >
+            <Nib color={prefs.pen} marker={false} />
+          </Button>
           <Button
             label="荧光笔"
-            icon={Highlighter}
             on={ink && marker}
             onClick={() => select("marker")}
-          />
+          >
+            <Nib color={prefs.marker} marker={true} />
+          </Button>
           <Button
             label="橡皮擦"
             icon={Eraser}
@@ -348,36 +370,98 @@ export default function Write({
         </div>
       </div>
       <div className="nw-foot">
-        <Button label="页面总览" icon={GalleryVerticalEnd} onClick={overview} />
-        <Button
-          label="上一页"
-          disabled={!idx}
-          icon={ChevronLeft}
-          onClick={() => pageBy(-1)}
-        />
-        <Button label="跳转页码" onClick={() => toggle("page")}>
-          {idx + 1} / {rows.length}
-        </Button>
-        <Button
-          label="下一页"
-          disabled={idx >= rows.length - 1}
-          icon={ChevronRight}
-          onClick={() => pageBy(1)}
-        />
-        <Button label="添加书签" icon={Bookmark} on={!!s.star} onClick={star} />
-        <Button label="在后面插页" icon={Plus} disabled={busy} onClick={add} />
-        <span className="nw-info">
-          {s.name || s.title}　{zoom}%
-        </span>
-        <Button label="整页显示" icon={Maximize} onClick={() => go(page)} />
-        <Button
-          label="宽度适配"
-          icon={MoveHorizontal}
-          onClick={() => go(page, "width")}
-        />
+        <div className="nw-pager">
+          <Button
+            label="页面导航"
+            icon={PanelLeft}
+            on={strip}
+            onClick={() => {
+              toggleStrip(!strip);
+              setPopup("");
+            }}
+          />
+          <Button
+            label="页面总览"
+            icon={GalleryVerticalEnd}
+            onClick={overview}
+          />
+          <Button
+            label="上一页"
+            disabled={!idx}
+            icon={ChevronLeft}
+            onClick={() => pageBy(-1)}
+          />
+          <Button label="跳转页码" onClick={() => toggle("page")}>
+            {idx + 1} / {rows.length}
+          </Button>
+          <Button
+            label="下一页"
+            disabled={idx >= rows.length - 1}
+            icon={ChevronRight}
+            onClick={() => pageBy(1)}
+          />
+          <Button
+            label="添加书签"
+            icon={Bookmark}
+            on={!!s.star}
+            onClick={star}
+          />
+          <Button
+            label="在后面插页"
+            icon={Plus}
+            disabled={busy}
+            onClick={add}
+          />
+        </div>
+        <div className="nw-scale">
+          <span className="nw-info">{zoom}%</span>
+          <Button label="整页显示" icon={Maximize} onClick={() => go(page)} />
+          <Button
+            label="宽度适配"
+            icon={MoveHorizontal}
+            onClick={() => go(page, "width")}
+          />
+        </div>
       </div>
+      {strip && (
+        <aside className="nw-pages" aria-label="笔记页列表">
+          <header>
+            <strong>页面 · {rows.length}</strong>
+            <Button
+              label="关闭页面导航"
+              icon={X}
+              onClick={() => toggleStrip(false)}
+            />
+          </header>
+          <div className="nw-tabs">
+            <Button
+              label="全部页面"
+              on={!stars}
+              onClick={() => onlyStars(false)}
+            >
+              全部
+            </Button>
+            <Button label="只看书签" on={stars} onClick={() => onlyStars(true)}>
+              书签
+            </Button>
+          </div>
+          {stars && !rows.some((t) => meta(t).star) ? (
+            <p>尚未添加书签</p>
+          ) : (
+            renderPages(stars, (t) => {
+              go(t);
+              if (innerWidth <= 720) toggleStrip(false);
+            })
+          )}
+        </aside>
+      )}
       {popup && (
-        <div className={"nw-card " + (popup === "page" ? "nw-jump" : "")}>
+        <div
+          className={
+            "nw-card " +
+            (popup === "page" ? "nw-jump" : popup === "pen" ? "nw-pen" : "")
+          }
+        >
           {popup === "pen" ? (
             <>
               <div className="nw-row">

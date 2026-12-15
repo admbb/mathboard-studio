@@ -28,7 +28,27 @@ const { page, pw } = require("./view.cjs"),
     p.once("dialog", (d) => d.accept("代数"));
     await click("设置科目 七年级 · 有理数");
     await click("置顶 七年级 · 有理数");
+    await p.locator(".nw-sample img").first().waitFor();
     await p.snap("shelf");
+    const check = async () =>
+      assert.ok(
+        await p
+          .locator(".nw-sample img")
+          .evaluateAll(
+            (images) =>
+              images.length &&
+              images.every(
+                (img) =>
+                  img.getBoundingClientRect().bottom <=
+                  img.parentElement.getBoundingClientRect().bottom + 1,
+              ),
+          ),
+      );
+    await check();
+    await click("列表视图");
+    await check();
+    await click("网格视图");
+    await check();
     await p.locator("[aria-label=筛选科目]").selectOption("代数");
     assert.equal(await p.locator(".nw-cover").count(), 1);
     await p.locator(".nw-cover").first().click();
