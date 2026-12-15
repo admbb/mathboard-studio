@@ -2,9 +2,11 @@ const fs = require("node:fs"),
   http = require("node:http"),
   path = require("node:path");
 const proxy = require("../studio/ocr-proxy.cjs");
-const dir = path.join(__dirname, "dist");
-const host = "192.168.100.82",
-  port = 5080;
+const dir = process.env.A4_DIST
+  ? path.resolve(process.env.A4_DIST)
+  : path.join(__dirname, "dist");
+const host = process.env.A4_HOST || "192.168.100.82",
+  port = Number(process.env.A4_PORT || 5080);
 const mime = {
   html: "text/html; charset=utf-8",
   css: "text/css",
@@ -13,6 +15,8 @@ const mime = {
   woff: "font/woff",
   ttf: "font/ttf",
   mjs: "text/javascript",
+  svg: "image/svg+xml",
+  json: "application/json",
 };
 async function handler(req, res) {
   const end = (code) => res.writeHead(code).end();

@@ -151,7 +151,8 @@ export function write(api: any, d: ObjectData, box: any, old?: any) {
 export function geometry(api: any, surface?: HTMLElement) {
   if (surface) {
     const r = surface.getBoundingClientRect(),
-      k = r.width / ((210 * 96) / 25.4);
+      pw = Number(surface.dataset.pw) || (210 * 96) / 25.4,
+      k = r.width / pw;
     return {
       x: r.x,
       y: r.y,

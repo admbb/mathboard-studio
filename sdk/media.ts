@@ -1,6 +1,7 @@
 import { register, Context, Mode } from "./core";
 import { set } from "idb-keyval";
 import { uid } from "../notebook/model";
+import { sha256Hex } from "./hash";
 
 export function detect(url: string) {
   const path = url.split(/[?#]/)[0].toLowerCase();
@@ -23,13 +24,8 @@ export async function storeFile(f: File) {
   if (!f.type.startsWith(type === "html" ? "text/html" : type + "/"))
     throw Error("文件格式与扩展名不一致");
   let asset = uid();
-  if (crypto.subtle && f.size <= 16 * 1024 * 1024)
-    asset = Array.from(
-      new Uint8Array(
-        await crypto.subtle.digest("SHA-256", await f.arrayBuffer()),
-      ),
-      (v) => v.toString(16).padStart(2, "0"),
-    ).join("");
+  if (f.size <= 16 * 1024 * 1024)
+    asset = await sha256Hex(new Uint8Array(await f.arrayBuffer()));
   await set("mo:file:" + asset, f);
   return { title: f.name, url: "", asset, type };
 }

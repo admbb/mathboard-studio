@@ -1,6 +1,12 @@
 const fs = require("node:fs"),
   path = require("node:path");
-const outdir = path.join(__dirname, "dist");
+const outIdx = process.argv.indexOf("--out");
+const outdir = path.resolve(
+  outIdx >= 0 && process.argv[outIdx + 1]
+    ? process.argv[outIdx + 1]
+    : path.join(__dirname, "dist"),
+);
+fs.mkdirSync(outdir, { recursive: true });
 require("esbuild").buildSync({
   entryPoints: [path.join(__dirname, "app.jsx")],
   outdir,

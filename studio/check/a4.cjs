@@ -27,7 +27,7 @@ const pw = require("playwright"),
   });
   p.setDefaultTimeout(6500);
   try {
-    const addr = "http://192.168.100.82:5080/";
+    const addr = process.env.A4_URL || "http://192.168.100.82:5080/";
     await p.goto(addr);
     await p.locator(".page").waitFor();
     await p.waitForTimeout(550);
