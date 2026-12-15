@@ -307,3 +307,22 @@ body[data-video="top"] .vc-return {
     flex-shrink: 0;
   }
 }
+.vc-badge {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--vc-soft);
+  color: #2163cd;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.vc-stopped {
+  display: grid;
+  place-content: center;
+  gap: 8px;
+  text-align: center;
+  background: var(--vc-soft);
+  position: absolute;
+  inset: 0;
+  padding: 16px;
+}

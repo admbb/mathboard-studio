@@ -5,6 +5,8 @@ const crypto = require("node:crypto"),
 const { Server: SocketIOServer } = require("socket.io");
 const proxy = require("../studio/ocr-proxy.cjs");
 const calcProxy = require("../studio/calc-proxy.cjs");
+const videoProxy = require("../studio/video-proxy.cjs");
+const { createVideoProxy } = videoProxy;
 const dir = process.env.A4_DIST
   ? path.resolve(process.env.A4_DIST)
   : path.join(__dirname, "dist");
@@ -60,7 +62,7 @@ function writeAtomic(filePath, buf) {
   fs.writeFileSync(tmp, buf);
   fs.renameSync(tmp, filePath);
 }
-async function handler(req, res, roomsDir, onScenePut) {
+async function handler(req, res, roomsDir, onScenePut, activeVideoProxy = videoProxy) {
   const end = (code) => res.writeHead(code).end();
   const { ok, local, authority } = allowedRequest(req);
   if (!ok) return end(403);
@@ -72,7 +74,7 @@ async function handler(req, res, roomsDir, onScenePut) {
   if (file === "a4-socket.io" || file.startsWith("a4-socket.io/")) return;
   if (file === "a4-health") {
     res.setHeader("X-MathBoard-A4", "2");
-    res.setHeader("X-MathBoard-A4-Features", "calc,geo,collab");
+    res.setHeader("X-MathBoard-A4-Features", "calc,geo,collab,video");
     return res.end("MathBoard A4");
   }
   const sceneMatch = /^api\/a4-room\/scenes\/([\w-]{20})$/.exec(file);
@@ -182,6 +184,7 @@ async function handler(req, res, roomsDir, onScenePut) {
   }
   if (file.startsWith("api/ocr/")) return proxy(req, res, authority);
   if (file.startsWith("api/calc/")) return calcProxy(req, res, authority);
+  if (file.startsWith("api/video/")) return activeVideoProxy(req, res, authority);
   if (!["GET", "HEAD"].includes(req.method)) return end(405);
   if (!/^[\w.-]+$/.test(file) || !Object.hasOwn(mime, file.split(".").at(-1)))
     return end(404);
@@ -194,13 +197,20 @@ function createServer(opts = {}) {
   const activeRoomsDir = opts.roomsDir
     ? path.resolve(opts.roomsDir)
     : defaultRoomsDir;
+  const activeVideoProxy = opts.videoFetch
+    ? createVideoProxy({ fetchImpl: opts.videoFetch })
+    : videoProxy;
   fs.mkdirSync(activeRoomsDir, { recursive: true });
   let io = null;
   const server = http.createServer((req, res) => {
     const p = (req.url || "").split("?")[0];
     if (p === "/a4-socket.io" || p.startsWith("/a4-socket.io/")) return;
-    handler(req, res, activeRoomsDir, (roomId, tag) =>
-      io?.to(roomId).emit("scene-updated", { etag: tag }),
+    handler(
+      req,
+      res,
+      activeRoomsDir,
+      (roomId, tag) => io?.to(roomId).emit("scene-updated", { etag: tag }),
+      activeVideoProxy,
     ).catch(() => res.destroy());
   });
   io = new SocketIOServer(server, {

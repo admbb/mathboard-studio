@@ -13,11 +13,13 @@ import { get, set, update, del } from "idb-keyval";
 import { uid, tx, modify } from "../notebook/model";
 import { createImageElement } from "../src/core/elementFactory";
 import { download } from "./portable";
-import { geometry, validate, Resource } from "./core";
+import { geometry, validate, Resource, VideoMeta } from "./core";
+import { buildTimeLink, providerLabel } from "./video/providers";
 export type Clip = Resource & {
   objectId: string;
   time: number;
   resume?: boolean;
+  video?: VideoMeta;
 };
 export type Rect = { x: number; y: number; w: number; h: number };
 export type Frame = {
@@ -111,29 +113,32 @@ async function thumbLuma(src: HTMLCanvasElement | Blob): Promise<Uint8Array> {
   }
 }
 export async function capture(
-  video: HTMLVideoElement,
+  video: HTMLVideoElement | null,
   clip: Clip,
   region: Rect,
   lines: any[],
   bookmark = false,
   manual?: HTMLImageElement,
   previous?: Frame,
+  timeOverride?: number,
 ) {
-  if (!manual && !bookmark && (video.readyState < 2 || video.seeking))
+  if (!manual && !bookmark && (!video || video.readyState < 2 || video.seeking))
     throw Error("画面尚未就绪，请稍后重试");
-  const width = manual?.naturalWidth || video.videoWidth,
-    height = manual?.naturalHeight || video.videoHeight;
+  const width =
+      manual?.naturalWidth || video?.videoWidth || clip.video?.width || 1280,
+    height =
+      manual?.naturalHeight || video?.videoHeight || clip.video?.height || 720;
   const x = Math.round(region.x * width),
     y = Math.round(region.y * height);
   const w = Math.min(width - x, Math.round(region.w * width)),
     h = Math.min(height - y, Math.round(region.h * height));
-  const time = video.currentTime;
+  const time = Number.isFinite(timeOverride) ? Number(timeOverride) : video?.currentTime || 0;
   const rec: Frame = {
     id: uid(),
     clip: { ...clip, time, resume: false },
     resourceId: clip.asset || clip.url,
     time,
-    timebase: "HTMLMediaElement.currentTime / s",
+    timebase: video ? "HTMLMediaElement.currentTime / s" : "player.currentTime / s",
     width,
     height,
     crop: { x, y, w, h },
@@ -516,9 +521,79 @@ export function insertFrames(
 }
 
 export function mediaLink(clip: Clip, t: number) {
+  if (clip.video?.canonicalUrl) {
+    return buildTimeLink(clip.video, t);
+  }
   const url = new URL(validate(clip.url));
   url.hash = "t=" + t.toFixed(3);
   return url.href;
+}
+
+export async function insertTimestampNote(host: any, clip: Clip, t: number) {
+  const rec = await capture(null, clip, full, [], true, undefined, undefined, t);
+  if (!rec) return null;
+  const { api, book } = host;
+  if (api.getAppState().viewModeEnabled) throw Error("白板只读");
+  const label = providerLabel(clip.video?.provider);
+  const timeText = stamp(t);
+  const esc = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="84" viewBox="0 0 360 84"><rect width="360" height="84" rx="14" fill="#eef4fe" stroke="#b9d0f6" stroke-width="2"/><text x="16" y="34" font-family="sans-serif" font-size="18" font-weight="600" fill="#1d4ed8">' +
+    esc(label + " · " + timeText) +
+    '</text><text x="16" y="62" font-family="sans-serif" font-size="14" fill="#475569">' +
+    esc((clip.title || "").slice(0, 24)) +
+    "</text></svg>";
+  const w = 320,
+    h = 74;
+  const pos = book
+    ? {
+        x: 42,
+        y: Math.min(980, Math.max(42, ...host.page.items.map((e: any) => e.y + e.height + 14))),
+      }
+    : freePosition(api, 0, 0, w, h);
+  const { element, fileEntry } = createImageElement({
+    svg,
+    width: w,
+    height: h,
+    x: pos.x,
+    y: pos.y,
+    metadata: {} as any,
+  });
+  let safeLink: string | null = null;
+  try {
+    safeLink = clip.url ? mediaLink(clip, t) : null;
+  } catch {
+    safeLink = null;
+  }
+  const shot = {
+    ...rec,
+    linkPdf: !!safeLink,
+    imageId: fileEntry.id,
+    notebookId: book?.id || api.getAppState().name || null,
+    pageId: host.page?.id || null,
+  };
+  const item = {
+    ...element,
+    link: safeLink,
+    customData: { videoFrame: shot },
+    ...(book ? { url: fileEntry.dataURL } : {}),
+  };
+  if (book) {
+    const next = book.pages.slice();
+    next[next.indexOf(host.page)] = {
+      ...host.page,
+      items: [...host.page.items, item],
+    };
+    host.select("pen");
+    host.commit({ ...book, pages: next, active: host.page.id });
+  } else {
+    api.addFiles([fileEntry]);
+    api.setActiveTool({ type: "selection" });
+    tx(api, new Map(), [item], [item]);
+    api.scrollToContent([item]);
+  }
+  return rec;
 }
 export async function exportTimeline(clip: Clip, list: Frame[]) {
   const doc = document.implementation.createHTMLDocument(clip.title);

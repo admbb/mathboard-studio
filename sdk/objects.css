@@ -247,3 +247,21 @@
   color: inherit;
   margin-top: 8px;
 }
+.mo-detect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--mo-soft);
+  font-size: 13px;
+}
+.mo-detect button {
+  min-height: 30px;
+  padding: 4px 10px;
+  background: #2163ce;
+  color: #fff;
+  font-size: 12px;
+}

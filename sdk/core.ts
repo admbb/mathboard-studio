@@ -1,5 +1,9 @@
 import { createImageElement } from "../src/core/elementFactory";
 import { modify, tx } from "../notebook/model";
+import type { VideoMeta } from "./video/types";
+import { providerLabel } from "./video/providers";
+
+export type { VideoMeta };
 export type Mode = "object" | "interactive" | "write";
 export type Resource = {
   title: string;
@@ -8,6 +12,7 @@ export type Resource = {
   asset?: string;
   bridge?: boolean;
   category?: string;
+  video?: VideoMeta;
 };
 export type ObjectData = Resource & {
   schemaVersion: 1;
@@ -37,6 +42,7 @@ export interface Context {
   save: (value: unknown) => void;
   error: (msg: string) => void;
   ready: () => void;
+  onForceStop?: () => void;
 }
 export interface Plugin {
   type: string;
@@ -71,13 +77,29 @@ export function validate(raw: string) {
     u.password ||
     u.origin === location.origin ||
     (["192.168.100.82", "127.0.0.1", "localhost"].includes(u.hostname) &&
-      ["5443", "5080", "5000"].includes(u.port))
+      ["5443", "5080", "5000", "5001", "5002", "5003", "5004", "5444", "5445", "5446"].includes(
+        u.port,
+      ))
   )
     throw Error("不能嵌入工作台自身、含凭据或非网页链接");
   if (location.protocol === "https:" && u.protocol === "http:")
     throw Error("当前是安全页面，请使用 HTTPS 资源");
   return u.href;
 }
+
+function validVideoMeta(v: unknown): boolean {
+  if (v === undefined) return true;
+  if (!v || typeof v !== "object") return false;
+  const m = v as Record<string, unknown>;
+  if (typeof m.provider !== "string" || m.provider.length > 24) return false;
+  for (const field of ["canonicalUrl", "embedUrl", "thumbnailUrl", "title", "videoId", "apiSource"]) {
+    if (m[field] !== undefined && (typeof m[field] !== "string" || String(m[field]).length > 4096)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function dataOf(e: any): ObjectData | undefined {
   const d = e?.customData?.mathObject;
   if (
@@ -85,6 +107,7 @@ export function dataOf(e: any): ObjectData | undefined {
     !plugins.has(d.type) ||
     typeof d.title !== "string" ||
     typeof d.url !== "string" ||
+    !validVideoMeta(d.video) ||
     !Array.isArray(d.ink) ||
     d.ink.length > 2000 ||
     d.ink.some(
@@ -102,25 +125,59 @@ const escape = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 export const VW = 960,
   VH = 540;
+
 export function card(d: ObjectData) {
-  const label = plugins.get(d.type)!.label;
+  const label = d.type === "video" && d.video ? providerLabel(d.video.provider) : plugins.get(d.type)!.label;
+  const ratio = Number(d.video?.aspectRatio);
+  const portrait = d.type === "video" && Number.isFinite(ratio) && ratio > 0 && ratio < 0.9;
+  const cw = portrait ? 540 : 960;
+  const ch = portrait ? 960 : 540;
+  const displayUrl = d.video?.canonicalUrl || d.url || "本机文件";
+  const hasCover =
+    !!(
+      d.cover &&
+      d.cover.length < 800000 &&
+      /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(d.cover)
+    );
+  const inkPaths = d.ink
+    .map((path) => '<path fill="#c92a47" d="' + path + '"/>')
+    .join("");
+  const inkLayer = portrait
+    ? '<svg x="0" y="0" width="540" height="960" viewBox="0 0 960 540" preserveAspectRatio="none">' +
+      inkPaths +
+      "</svg>"
+    : inkPaths;
+
+  if (portrait) {
+    return (
+      '<svg xmlns="http://www.w3.org/2000/svg" width="540" height="960" viewBox="0 0 540 960" preserveAspectRatio="none"><rect width="540" height="960" rx="22" fill="#f1f5fb"/><g font-family="sans-serif" fill="#2163bf"><text x="40" y="76" font-size="24">' +
+      escape(label) +
+      ' · 竖屏视频</text><path d="M44 150v60l52 -30Z"/><text x="40" y="290" fill="#162d4d" font-weight="600" font-size="34">' +
+      escape(d.title.slice(0, 14)) +
+      '</text><text x="40" y="346" font-size="20">' +
+      escape(displayUrl.slice(0, 38)) +
+      '</text><text x="40" y="896" fill="#526884" font-size="21">静态封面 · 选中后点「交互」播放</text></g>' +
+      (hasCover ? '<image width="540" height="960" preserveAspectRatio="xMidYMid slice" href="' + d.cover + '"/>' : "") +
+      inkLayer +
+      "</svg>"
+    );
+  }
+
   return (
     '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540" preserveAspectRatio="none"><rect width="960" height="540" rx="22" fill="#f1f5fb"/><g font-family="sans-serif" fill="#2163bf"><text x="56" y="82" font-size="26">' +
     escape(label) +
-    ' · 交互对象</text><path d="M58 160v64l56 -32Z"/><text x="56" y="310" fill="#162d4d" font-weight="600" font-size="40">' +
+    (d.type === "video" && d.video ? " · 视频对象" : " · 交互对象") +
+    '</text><path d="M58 160v64l56 -32Z"/><text x="56" y="310" fill="#162d4d" font-weight="600" font-size="40">' +
     escape(d.title.slice(0, 20)) +
     '</text><text x="56" y="376" font-size="23">' +
-    escape(d.url.slice(0, 60) || "本机文件") +
+    escape(displayUrl.slice(0, 60)) +
     '</text><text x="56" y="484" fill="#526884" font-size="23">静态封面 · 选中后点「交互」打开</text></g>' +
-    (d.cover &&
-    d.cover.length < 800000 &&
-    /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(d.cover)
-      ? '<image width="960" height="540" href="' + d.cover + '"/>'
-      : "") +
-    d.ink.map((path) => '<path fill="#c92a47" d="' + path + '"/>').join("") +
+    (hasCover ? '<image width="960" height="540" href="' + d.cover + '"/>' : "") +
+    inkLayer +
     "</svg>"
   );
 }
+
 export function write(api: any, d: ObjectData, box: any, old?: any) {
   const { cover, ...metadata } = d;
   let preview = cover;
@@ -133,22 +190,37 @@ export function write(api: any, d: ObjectData, box: any, old?: any) {
       )?.[1];
   }
   metadata.hasCover = !!preview;
+  let safeLink: string | null = null;
+  if (!metadata.asset) {
+    try {
+      safeLink = validate(metadata.video?.canonicalUrl || metadata.url || "");
+    } catch {
+      safeLink = null;
+    }
+  }
   const { element, fileEntry } = createImageElement({
     svg: card({ ...metadata, cover: preview }),
     ...box,
     metadata: { mathObject: metadata },
   });
-  const next = old
+  const baseElement = old
     ? modify(old, {
         fileId: fileEntry.id,
+        link: safeLink,
         customData: { ...old.customData, mathObject: metadata },
       })
-    : element;
+    : safeLink
+      ? { ...element, link: safeLink }
+      : element;
   api.addFiles([fileEntry]);
-  tx(api, old ? new Map([[next.id, next]]) : new Map(), old ? [] : [next], [
-    next,
-  ]);
+  tx(
+    api,
+    old ? new Map([[baseElement.id, baseElement]]) : new Map(),
+    old ? [] : [baseElement],
+    [baseElement],
+  );
 }
+
 export function geometry(api: any, surface?: HTMLElement) {
   if (surface) {
     const r = surface.getBoundingClientRect(),

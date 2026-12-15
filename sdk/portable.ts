@@ -1,6 +1,9 @@
 import { get, set } from "idb-keyval";
-import { plugins, Resource, ObjectData, validate } from "./core";
+import { createFileEntry, svgToDataUrl } from "../src/core/elementFactory";
+import { card, plugins, Resource, ObjectData, VideoMeta, validate } from "./core";
 import { sha256Hex } from "./hash";
+import { iframeSecurityPolicy, validateEmbedUrl, validateVideoUrl } from "./video/security";
+import type { VideoProviderId } from "./video/types";
 
 export function download(body: string, mime: string, name: string) {
   const a = document.createElement("a");
@@ -10,6 +13,50 @@ export function download(body: string, mime: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
 
+function sanitizeVideoMeta(v: unknown): VideoMeta | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const raw = v as Record<string, unknown>;
+  const provider = String(raw.provider || "") as VideoProviderId;
+  if (
+    !["douyin", "bilibili", "youtube", "tiktok", "vimeo", "mp4", "webm", "hls", "local"].includes(
+      provider,
+    )
+  ) {
+    return undefined;
+  }
+  let canonicalUrl: string | undefined;
+  if (typeof raw.canonicalUrl === "string" && raw.canonicalUrl) {
+    canonicalUrl = validateVideoUrl(raw.canonicalUrl);
+  }
+  let embedUrl: string | undefined;
+  if (typeof raw.embedUrl === "string" && raw.embedUrl) {
+    embedUrl = validateEmbedUrl(provider, raw.embedUrl);
+  }
+  let thumbnailUrl: string | undefined;
+  if (typeof raw.thumbnailUrl === "string" && /^https:\/\//i.test(raw.thumbnailUrl)) {
+    thumbnailUrl = validateVideoUrl(raw.thumbnailUrl);
+  }
+  const width = Number(raw.width);
+  const height = Number(raw.height);
+  const aspectRatio = Number(raw.aspectRatio);
+  const duration = Number(raw.duration);
+  const startSeconds = Number(raw.startSeconds);
+  return {
+    provider,
+    ...(typeof raw.videoId === "string" && raw.videoId ? { videoId: raw.videoId.slice(0, 64) } : {}),
+    ...(typeof raw.title === "string" && raw.title ? { title: raw.title.slice(0, 96) } : {}),
+    ...(canonicalUrl ? { canonicalUrl } : {}),
+    ...(embedUrl ? { embedUrl } : {}),
+    ...(thumbnailUrl ? { thumbnailUrl } : {}),
+    ...(Number.isFinite(width) && width > 0 ? { width } : {}),
+    ...(Number.isFinite(height) && height > 0 ? { height } : {}),
+    ...(Number.isFinite(aspectRatio) && aspectRatio > 0 ? { aspectRatio } : {}),
+    ...(Number.isFinite(duration) && duration > 0 ? { duration } : {}),
+    ...(Number.isFinite(startSeconds) && startSeconds >= 0 ? { startSeconds } : {}),
+    ...(typeof raw.apiSource === "string" ? { apiSource: raw.apiSource.slice(0, 32) } : {}),
+  };
+}
+
 function serializeResource(r: Resource) {
   return {
     url: r.url,
@@ -17,6 +64,7 @@ function serializeResource(r: Resource) {
     type: r.type,
     bridge: r.bridge,
     ...(r.category ? { category: r.category } : {}),
+    ...(r.video ? { video: r.video } : {}),
   };
 }
 
@@ -76,12 +124,14 @@ export async function restore(file: File): Promise<Resource[]> {
       typeof r.category === "string" && r.category.trim()
         ? r.category.trim().slice(0, 32)
         : undefined;
+    const video = r.video ? sanitizeVideoMeta(r.video) : undefined;
     return {
       title: r.title,
       url: validate(r.url),
       type: r.type,
       bridge: r.bridge === true,
       ...(category ? { category } : {}),
+      ...(video ? { video } : {}),
     };
   });
 }
@@ -197,6 +247,7 @@ export async function importMathObject(
     typeof d.category === "string" && d.category.trim()
       ? d.category.trim().slice(0, 32)
       : undefined;
+  const video = d.video ? sanitizeVideoMeta(d.video) : undefined;
 
   const data: ObjectData = {
     schemaVersion: 1,
@@ -208,6 +259,7 @@ export async function importMathObject(
     ink: d.ink,
     ...(assetId ? { asset: assetId } : {}),
     ...(category ? { category } : {}),
+    ...(video ? { video } : {}),
     ...(d.state !== undefined ? { state: d.state } : {}),
     ...(d.initial !== undefined ? { initial: d.initial } : {}),
   };
@@ -225,29 +277,50 @@ export function exportLink(d: ObjectData) {
   const meta = doc.createElement("meta");
   meta.setAttribute("charset", "utf-8");
   doc.head.prepend(meta);
+  const ratio =
+    d.type === "video" && Number.isFinite(d.video?.aspectRatio) && d.video!.aspectRatio! > 0
+      ? d.video!.aspectRatio!
+      : 16 / 9;
   const style = doc.createElement("style");
   style.textContent =
-    "body{font:16px system-ui;margin:2vw auto;width:min(96vw,150vh)}section{position:relative;aspect-ratio:16/9}iframe,svg,img,video,audio{position:absolute;inset:0;border:none;width:100%;height:100%;object-fit:contain}svg{pointer-events:none}";
+    "body{font:16px system-ui;margin:2vw auto;width:min(96vw,150vh)}section{position:relative;aspect-ratio:" +
+    ratio.toFixed(4) +
+    "}iframe,svg,img,video,audio{position:absolute;inset:0;border:none;width:100%;height:100%;object-fit:contain}svg{pointer-events:none}";
   doc.head.append(style);
   const a = doc.createElement("a");
-  a.href = validate(d.url);
+  a.href = validate(d.video?.canonicalUrl || d.url);
   a.referrerPolicy = "no-referrer";
   a.textContent = d.title + " · 外部打开";
   const view = doc.createElement("section");
+  const iframeEmbed =
+    d.type === "video" &&
+    d.video &&
+    ["douyin", "bilibili", "youtube", "tiktok", "vimeo"].includes(d.video.provider) &&
+    !!d.video.embedUrl;
   const el = doc.createElement(
-    (
-      { image: "img", video: "video", audio: "audio" } as Record<string, string>
-    )[d.type] || "iframe",
+    iframeEmbed
+      ? "iframe"
+      : (
+          { image: "img", video: "video", audio: "audio" } as Record<string, string>
+        )[d.type] || "iframe",
   );
-  el.setAttribute("sandbox", "allow-scripts");
-  el.setAttribute(
-    "allow",
-    "microphone 'none'; camera 'none'; geolocation 'none'; clipboard-read 'none'; payment 'none'",
-  );
-  el.setAttribute("referrerpolicy", "no-referrer");
-  el.setAttribute("credentialless", "");
-  el.setAttribute("src", a.href);
-  el.setAttribute("controls", "");
+  if (iframeEmbed && d.video?.embedUrl) {
+    const policy = iframeSecurityPolicy(d.video.provider);
+    el.setAttribute("sandbox", policy.sandbox);
+    el.setAttribute("allow", policy.allow);
+    el.setAttribute("referrerpolicy", policy.referrerPolicy);
+    el.setAttribute("src", validateEmbedUrl(d.video.provider, d.video.embedUrl));
+  } else {
+    el.setAttribute("sandbox", "allow-scripts");
+    el.setAttribute(
+      "allow",
+      "microphone 'none'; camera 'none'; geolocation 'none'; clipboard-read 'none'; payment 'none'",
+    );
+    el.setAttribute("referrerpolicy", "no-referrer");
+    el.setAttribute("credentialless", "");
+    el.setAttribute("src", a.href);
+    el.setAttribute("controls", "");
+  }
   view.append(el);
   const ns = "http://www.w3.org/2000/svg",
     svg = doc.createElementNS(ns, "svg");
@@ -265,5 +338,52 @@ export function exportLink(d: ObjectData) {
     "<!doctype html>" + doc.documentElement.outerHTML,
     "text/html",
     "MathBoard.html",
+  );
+}
+
+export function exportExcalidrawFile(item: any, d: ObjectData, api: any) {
+  const safeLink = !d.asset ? validate(d.video?.canonicalUrl || d.url) : null;
+  const { cover: _c, hasCover: _hc, ...cleanData } = d;
+  const existing = api?.getFiles?.()?.[item.fileId];
+  const fileEntry =
+    existing && existing.dataURL
+      ? {
+          id: existing.id || item.fileId,
+          mimeType: existing.mimeType || "image/svg+xml",
+          dataURL: existing.dataURL,
+          created: existing.created || Date.now(),
+          lastRetrieved: existing.lastRetrieved || Date.now(),
+        }
+      : createFileEntry(svgToDataUrl(card(d)), item.fileId).fileEntry;
+  const { url: _unusedUrl, ...cleanEl } = item;
+  const exportedElement = {
+    ...cleanEl,
+    fileId: fileEntry.id,
+    link: safeLink,
+    customData: {
+      ...(item.customData || {}),
+      mathObject: cleanData,
+    },
+  };
+  const payload = {
+    type: "excalidraw",
+    version: 2,
+    source: location.origin,
+    elements: [exportedElement],
+    appState: {
+      gridSize: null,
+      viewBackgroundColor: "#ffffff",
+    },
+    files: {
+      [fileEntry.id]: fileEntry,
+    },
+  };
+  const safeName =
+    (d.title || "MathBoard").replace(/[\\/:*?"<>|]/g, "_").slice(0, 48) ||
+    "MathBoard";
+  download(
+    JSON.stringify(payload, null, 2),
+    "application/vnd.excalidraw+json",
+    safeName + ".excalidraw",
   );
 }

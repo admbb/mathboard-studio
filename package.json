@@ -19,6 +19,7 @@
   "dependencies": {
     "@fontsource/assistant": "^5.3.1",
     "esbuild": "^0.28.2",
+    "hls.js": "^1.7.5",
     "idb-keyval": "^6.3.0",
     "katex": "^0.16.47",
     "lucide-react": "^0.468.0",

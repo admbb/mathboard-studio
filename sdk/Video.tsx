@@ -5,6 +5,7 @@ import { plugins, validate } from "./core";
 import { uid } from "../notebook/model";
 import {
   exportTimeline,
+  insertTimestampNote,
   mediaLink,
   stamp,
   recordKey,
@@ -20,6 +21,9 @@ import {
   Frame,
   Rect,
 } from "./capture";
+import { capabilitiesFor, providerLabel } from "./video/providers";
+import { mountVideoProvider } from "./video/player";
+import type { VideoPlayerHandle } from "./video/types";
 import "./video.css";
 
 function Thumb({ id }) {
@@ -65,6 +69,8 @@ function seek(v, t) {
   });
 }
 export default function Video({ clip, host, close, Annotation }) {
+  const caps = capabilitiesFor(clip);
+  const providerName = providerLabel(clip.video?.provider || (clip.asset ? "local" : undefined));
   const [linkPdf, LinkPdf] = useState(false),
     [skip, Skip] = useState(false),
     [follow, Follow] = useState(false),
@@ -75,13 +81,18 @@ export default function Video({ clip, host, close, Annotation }) {
     [portrait, P] = useState(innerWidth < innerHeight),
     [max, X] = useState(false);
   const [ts, T] = useState(clip.time),
-    [ratio, R] = useState(16 / 9),
+    [ratio, R] = useState(() =>
+      Number.isFinite(clip.video?.aspectRatio) && clip.video.aspectRatio > 0
+        ? clip.video.aspectRatio
+        : 16 / 9,
+    ),
     [ready, Y] = useState(false),
     [error, E] = useState(""),
+    [forceStopped, setForceStopped] = useState(false),
     [tab, B] = useState(""),
     [region, C] = useState(full),
     [drawing, D] = useState(""),
-    [scope, Q] = useState("point"),
+    [scope, Q] = useState(caps.canReadProgress ? "point" : "all"),
     [show, H] = useState(true),
     [merge, M] = useState(false),
     [lines, I] = useState<any[]>([]),
@@ -95,14 +106,15 @@ export default function Video({ clip, host, close, Annotation }) {
     [count, N] = useState(4),
     [sec, K] = useState(clip.time),
     [to, O] = useState("current"),
-    [duration, V] = useState(0),
+    [duration, V] = useState(Number(clip.video?.duration) || 0),
     [preview, View] = useState(""),
     [attempt, retry] = useState(0),
     [trash, setTrash] = useState<Frame[][]>([]),
     [cropping, setCropping] = useState<Frame | null>(null),
     [subRect, setSubRect] = useState<Rect>({ x: 0.15, y: 0.15, w: 0.7, h: 0.7 });
   const root = useRef<HTMLDivElement>(null),
-    video = useRef<HTMLVideoElement>(null),
+    video = useRef<HTMLVideoElement | null>(null),
+    player = useRef<VideoPlayerHandle | null>(null),
     start = useRef(null),
     subStart = useRef(null),
     trashRef = useRef<Frame[][]>([]),
@@ -139,7 +151,7 @@ export default function Video({ clip, host, close, Annotation }) {
         .map((e) => ({ e }));
   useEffect(() => {
     const pause = () => {
-      if (document.hidden) video.current?.pause();
+      if (document.hidden) player.current?.pause();
     };
     document.addEventListener("visibilitychange", pause);
     return () => document.removeEventListener("visibilitychange", pause);
@@ -180,22 +192,26 @@ export default function Video({ clip, host, close, Annotation }) {
   }, [direction, size]);
   useEffect(() => {
     let dead = false,
-      instance,
-      url;
+      handle: VideoPlayerHandle | null = null,
+      url = "";
     async function load() {
       Y(false);
       E("");
-      const resume = clip.resume ? await get(key + ":progress") : null;
+      setForceStopped(false);
+      const resume =
+        clip.resume && caps.canReadProgress
+          ? await get(key + ":progress")
+          : null;
       const file = clip.asset ? await get("mo:file:" + clip.asset) : null;
       if (dead) return;
       if (clip.asset && !(file instanceof Blob))
         throw Error("本机找不到原视频，已插入的截图仍可查看");
       const source = file
         ? (url = URL.createObjectURL(file))
-        : validate(clip.url);
-      instance = plugins.get("video").mount({
-        root: root.current,
-        id: clip.objectId,
+        : validate(clip.video?.canonicalUrl || clip.url);
+      handle = mountVideoProvider({
+        root: root.current!,
+        id: "vc:" + clip.objectId,
         source,
         data: {
           ...clip,
@@ -204,42 +220,60 @@ export default function Video({ clip, host, close, Annotation }) {
           schemaVersion: 1,
           pluginVersion: 1,
         },
-        save: () => {},
-        ready: () => {
-          const v = video.current;
-          Y(true);
-          R(v.videoWidth / v.videoHeight || 16 / 9);
-          V(v.duration);
+        onTimeUpdate: (t, d) => {
+          if (dead) return;
+          T(t);
+          if (d && d > 0) V(d);
         },
-        error: (msg) => E(msg),
+        onSaveProgress: (t) => {
+          if (!dead && caps.canReadProgress) {
+            set(key + ":progress", t).catch(() => E("播放进度未保存"));
+          }
+        },
+        onReady: (info) => {
+          if (dead) return;
+          Y(true);
+          if (info.width && info.height) R(info.width / info.height);
+          if (info.duration && info.duration > 0) V(info.duration);
+        },
+        onError: (msg) => {
+          if (!dead) E(msg);
+        },
+        onForceStop: () => {
+          if (!dead) {
+            setForceStopped(true);
+            handle?.dispose();
+            player.current = null;
+            video.current = null;
+          }
+        },
       });
-      const v = (video.current = root.current.querySelector("video"));
-      v.ontimeupdate = () => T(v.currentTime);
-      const remember = () => {
-        if (v.readyState >= 1)
-          set(key + ":progress", v.currentTime).catch(() =>
-            E("播放进度未保存"),
-          );
-      };
-      v.onpause = remember;
-      v.onseeked = () => {
-        T(v.currentTime);
-        remember();
-      };
+      player.current = handle;
+      video.current = handle.getMediaElement?.() || null;
     }
     load().catch((e) => E(e.message));
     return () => {
       dead = true;
-      if (instance && video.current?.readyState >= 1)
-        set(key + ":progress", video.current.currentTime).catch(() => {});
-      instance?.dispose();
+      if (handle && caps.canReadProgress) {
+        const curT = handle.getCurrentTime();
+        if (Number.isFinite(curT) && curT > 0) {
+          set(key + ":progress", curT).catch(() => {});
+        }
+      }
+      handle?.dispose();
+      player.current = null;
+      video.current = null;
       if (url) URL.revokeObjectURL(url);
     };
   }, [attempt]);
   useEffect(() => {
-    const v = video.current;
-    if (v && ready && !clip.resume && clip.time !== v.currentTime)
-      seek(v, clip.time).catch((e) => E(e.message));
+    if (!ready || clip.resume || !caps.canSeek) return;
+    if (video.current && clip.time !== video.current.currentTime) {
+      seek(video.current, clip.time).catch((e) => E(e.message));
+    } else if (!video.current && Math.abs((player.current?.getCurrentTime() || 0) - clip.time) > 0.5) {
+      player.current?.seek(clip.time);
+      T(clip.time);
+    }
   }, [clip]);
   function ink(next) {
     I(next);
@@ -337,16 +371,18 @@ export default function Video({ clip, host, close, Annotation }) {
     previous = null,
   ) {
     const v = video.current;
-    if (!v) throw Error("请先加载视频");
-    if (pause) v.pause();
+    if (!bookmark && !v) throw Error("当前平台不支持客户端画面截取，请改用书签或外部截图导入");
+    if (pause) player.current?.pause();
+    const curTime = v ? v.currentTime : player.current?.getCurrentTime() ?? ts;
     const r = await capture(
       v,
       clip,
       im ? full : region,
-      merge && !im ? active(v.currentTime) : [],
+      merge && !im && v ? active(v.currentTime) : [],
       bookmark,
       im,
       previous,
+      curTime,
     );
     if (!r) return null;
     await read();
@@ -396,8 +432,11 @@ export default function Video({ clip, host, close, Annotation }) {
   const selected = chosen
     .map((id) => list.find((r) => r.id === id))
     .filter(Boolean);
+  const lastPageId = useRef(host.page?.id);
   useEffect(() => {
-    if (!follow) video.current?.pause();
+    if (lastPageId.current === host.page?.id) return;
+    lastPageId.current = host.page?.id;
+    if (!follow) player.current?.pause();
   }, [host.page?.id]);
   const prior = useRef(0);
   useEffect(() => {
@@ -417,16 +456,22 @@ export default function Video({ clip, host, close, Annotation }) {
     prior.current = ts;
   }, [ts]);
   function jump(t) {
+    if (!caps.canSeek) return;
     run(async () => {
-      video.current.pause();
-      await seek(video.current, t);
+      if (video.current) {
+        video.current.pause();
+        await seek(video.current, t);
+      } else {
+        player.current?.seek(t);
+        T(t);
+      }
       D("");
       B("");
     });
   }
   const tool = (t) => {
-    video.current.pause();
-    T(video.current.currentTime);
+    player.current?.pause();
+    T(video.current ? video.current.currentTime : player.current?.getCurrentTime() ?? ts);
     D(drawing === t ? "" : t);
     H(true);
     B("");
@@ -438,7 +483,24 @@ export default function Video({ clip, host, close, Annotation }) {
       onKeyDown={(e) => e.stopPropagation()}
     >
       <div className="vc-row">
+        <span className="vc-badge">{providerName}</span>
         <b title={clip.title}>{clip.title}</b>
+        {clip.url && (
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                window.open(
+                  validate(clip.video?.canonicalUrl || clip.url),
+                  "_blank",
+                  "noopener,noreferrer",
+                );
+              } catch {}
+            }}
+          >
+            外部打开
+          </button>
+        )}
         <select
           aria-label="视频布局"
           value={layout}
@@ -467,6 +529,20 @@ export default function Video({ clip, host, close, Annotation }) {
           }}
         >
           <div className="mo-host" ref={root} />
+          {forceStopped && (
+            <div className="vc-stopped">
+              <span>其他视频正在播放，当前播放器已自动释放</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setForceStopped(false);
+                  retry(attempt + 1);
+                }}
+              >
+                继续播放
+              </button>
+            </div>
+          )}
           {show && (
             <svg
               className="mo-ink"
@@ -542,53 +618,59 @@ export default function Video({ clip, host, close, Annotation }) {
           )}
         </div>
       </div>
-      <div className="vc-time">
-        <span>{stamp(ts)}</span>
-        <div>
-          {duration > 0 &&
-            list.map((r) => (
-              <button
-                key={r.id}
-                title={stamp(r.time)}
-                style={{ left: Math.min(100, (r.time / duration) * 100) + "%" }}
-                onClick={() => {
-                  const hit = linked.find(
-                    ({ e }) => e.customData.videoFrame.id === r.id,
-                  );
-                  if (hit?.p) host.go(hit.p);
-                  else if (hit) host.api.scrollToContent([hit.e]);
-                  jump(r.time);
-                }}
-              />
-            ))}
+      {caps.canReadProgress && (
+        <div className="vc-time">
+          <span>{stamp(ts)}</span>
+          <div>
+            {duration > 0 &&
+              list.map((r) => (
+                <button
+                  key={r.id}
+                  title={stamp(r.time)}
+                  style={{ left: Math.min(100, (r.time / duration) * 100) + "%" }}
+                  onClick={() => {
+                    const hit = linked.find(
+                      ({ e }) => e.customData.videoFrame.id === r.id,
+                    );
+                    if (hit?.p) host.go(hit.p);
+                    else if (hit) host.api.scrollToContent([hit.e]);
+                    jump(r.time);
+                  }}
+                />
+              ))}
+          </div>
+          <small>{status}</small>
         </div>
-        <small>{status}</small>
-      </div>
+      )}
       <div className="vc-row">
-        <button
-          disabled={!ready || busy}
-          onClick={() => run(() => take(false))}
-        >
-          截图
-        </button>
-        <button disabled={!ready || busy} onClick={() => run(() => take())}>
-          暂停截图
-        </button>
-        <button
-          disabled={!ready || busy}
-          aria-pressed={drawing === "crop"}
-          onClick={() => tool("crop")}
-        >
-          区域
-        </button>
-        {region !== full && <button onClick={() => C(full)}>清除区域</button>}
-        <button
-          className="vc-primary"
-          disabled={!ready || busy}
-          onClick={() => run(() => take(true, true))}
-        >
-          截入笔记
-        </button>
+        {caps.canCapture && (
+          <>
+            <button
+              disabled={!ready || busy}
+              onClick={() => run(() => take(false))}
+            >
+              截图
+            </button>
+            <button disabled={!ready || busy} onClick={() => run(() => take())}>
+              暂停截图
+            </button>
+            <button
+              disabled={!ready || busy}
+              aria-pressed={drawing === "crop"}
+              onClick={() => tool("crop")}
+            >
+              区域
+            </button>
+            {region !== full && <button onClick={() => C(full)}>清除区域</button>}
+            <button
+              className="vc-primary"
+              disabled={!ready || busy}
+              onClick={() => run(() => take(true, true))}
+            >
+              截入笔记
+            </button>
+          </>
+        )}
         <button
           disabled={!ready}
           onClick={() => tool("pen")}
@@ -596,14 +678,35 @@ export default function Video({ clip, host, close, Annotation }) {
         >
           {drawing ? "结束" : "批注"}
         </button>
-        <button
-          disabled={!ready || busy}
-          onClick={() => run(() => take(false, false, true))}
-        >
-          书签
+        {caps.canReadProgress && (
+          <button
+            disabled={!ready || busy}
+            onClick={() => run(() => take(false, false, true))}
+          >
+            书签
+          </button>
+        )}
+        {caps.canReadProgress && !caps.canCapture && (
+          <button
+            className="vc-primary"
+            disabled={!ready || busy}
+            onClick={() =>
+              run(async () => {
+                await insertTimestampNote(latest.current, clip, ts);
+                await read();
+                Z("已插入时间戳笔记 " + stamp(ts));
+              })
+            }
+          >
+            插入时间戳笔记
+          </button>
+        )}
+        {(caps.canCapture || caps.canReadProgress || list.length > 0) && (
+          <button onClick={() => toggle("历史")}>历史 {list.length}</button>
+        )}
+        <button onClick={() => toggle("设置")}>
+          {caps.canCapture ? "分镜与布局" : "布局与设置"}
         </button>
-        <button onClick={() => toggle("历史")}>历史 {list.length}</button>
-        <button onClick={() => toggle("设置")}>分镜与布局</button>
       </div>
       {drawing && drawing !== "crop" && (
         <div className="vc-row">
@@ -623,15 +726,17 @@ export default function Video({ clip, host, close, Annotation }) {
               {v}
             </button>
           ))}
-          <select
-            value={scope}
-            aria-label="批注范围"
-            onChange={(e) => Q(e.target.value)}
-          >
-            <option value="point">当前时刻</option>
-            <option value="range">随后 5 秒</option>
-            <option value="all">整段</option>
-          </select>
+          {caps.canReadProgress && (
+            <select
+              value={scope}
+              aria-label="批注范围"
+              onChange={(e) => Q(e.target.value)}
+            >
+              <option value="point">当前时刻</option>
+              <option value="range">随后 5 秒</option>
+              <option value="all">整段</option>
+            </select>
+          )}
           <button
             disabled={!past.length}
             onClick={() => {
@@ -672,37 +777,41 @@ export default function Video({ clip, host, close, Annotation }) {
           {tab === "设置" ? (
             <>
               <div className="vc-row">
-                <label>
-                  插入方式{" "}
-                  <select
-                    aria-label="插入方式"
-                    value={to}
-                    onChange={(e) => O(e.target.value)}
-                  >
-                    <option value="current">
-                      {host.book ? "当前页" : "无限画布"}
-                    </option>
-                    <option value="area">适应选区</option>
-                    <option value="replace">替换图片</option>
-                    {host.book && (
-                      <>
-                        <option value="new">新页 · 上图下文</option>
-                        <option value="pairs">新页 · 两图并排</option>
-                        <option value="story">新页 · 四格分镜</option>
-                        <option value="left">当前页 · 左图右解</option>
-                        <option value="background">当前页 · 锁定背景</option>
-                      </>
-                    )}
-                  </select>
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={merge}
-                    onChange={(e) => M(e.target.checked)}
-                  />
-                  截图含批注
-                </label>
+                {caps.canCapture && (
+                  <>
+                    <label>
+                      插入方式{" "}
+                      <select
+                        aria-label="插入方式"
+                        value={to}
+                        onChange={(e) => O(e.target.value)}
+                      >
+                        <option value="current">
+                          {host.book ? "当前页" : "无限画布"}
+                        </option>
+                        <option value="area">适应选区</option>
+                        <option value="replace">替换图片</option>
+                        {host.book && (
+                          <>
+                            <option value="new">新页 · 上图下文</option>
+                            <option value="pairs">新页 · 两图并排</option>
+                            <option value="story">新页 · 四格分镜</option>
+                            <option value="left">当前页 · 左图右解</option>
+                            <option value="background">当前页 · 锁定背景</option>
+                          </>
+                        )}
+                      </select>
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={merge}
+                        onChange={(e) => M(e.target.checked)}
+                      />
+                      截图含批注
+                    </label>
+                  </>
+                )}
                 <label>
                   <input
                     type="checkbox"
@@ -712,86 +821,94 @@ export default function Video({ clip, host, close, Annotation }) {
                   显示批注
                 </label>
               </div>
-              <div className="vc-row">
-                <label>
-                  秒{" "}
-                  <input
-                    type="number"
-                    min="0"
-                    step=".01"
-                    value={sec}
-                    onChange={(e) => K(+e.target.value)}
-                  />
-                </label>
-                <button disabled={!ready || busy} onClick={() => jump(sec)}>
-                  定位
-                </button>
-                <button
-                  disabled={!ready || busy}
-                  onClick={() =>
-                    run(async () => {
-                      video.current.pause();
-                      await seek(video.current, sec);
-                      await take();
-                    })
-                  }
-                >
-                  定点截图
-                </button>
-              </div>
-              <div className="vc-row">
-                <label>
-                  间隔秒{" "}
-                  <input
-                    type="number"
-                    min=".1"
-                    step=".1"
-                    value={step}
-                    onChange={(e) => G(+e.target.value)}
-                  />
-                </label>
-                <label>
-                  张数{" "}
-                  <input
-                    type="number"
-                    min="1"
-                    max="24"
-                    value={count}
-                    onChange={(e) => N(+e.target.value)}
-                  />
-                </label>
-                {busy ? (
-                  <button onClick={() => (cancel.current = true)}>取消</button>
-                ) : (
-                  <button disabled={!ready} onClick={() => run(batch)}>
-                    从当前定时截取
+              {caps.canSeek && (
+                <div className="vc-row">
+                  <label>
+                    秒{" "}
+                    <input
+                      type="number"
+                      min="0"
+                      step=".01"
+                      value={sec}
+                      onChange={(e) => K(+e.target.value)}
+                    />
+                  </label>
+                  <button disabled={!ready || busy} onClick={() => jump(sec)}>
+                    定位
                   </button>
-                )}
-              </div>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={skip}
-                  onChange={(e) => Skip(e.target.checked)}
-                />
-                跳过连续相同画面
-              </label>{" "}
-              <label>
-                导入截图{" "}
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg"
-                  onChange={(e) => {
-                    const f = e.target.files[0];
-                    if (f && video.current)
-                      run(() =>
-                        drawBlob(f, (im) => take(true, false, false, im)),
-                      );
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-              {host.book && (
+                  {caps.canCapture && (
+                    <button
+                      disabled={!ready || busy}
+                      onClick={() =>
+                        run(async () => {
+                          video.current.pause();
+                          await seek(video.current, sec);
+                          await take();
+                        })
+                      }
+                    >
+                      定点截图
+                    </button>
+                  )}
+                </div>
+              )}
+              {caps.canCapture && (
+                <>
+                  <div className="vc-row">
+                    <label>
+                      间隔秒{" "}
+                      <input
+                        type="number"
+                        min=".1"
+                        step=".1"
+                        value={step}
+                        onChange={(e) => G(+e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      张数{" "}
+                      <input
+                        type="number"
+                        min="1"
+                        max="24"
+                        value={count}
+                        onChange={(e) => N(+e.target.value)}
+                      />
+                    </label>
+                    {busy ? (
+                      <button onClick={() => (cancel.current = true)}>取消</button>
+                    ) : (
+                      <button disabled={!ready} onClick={() => run(batch)}>
+                        从当前定时截取
+                      </button>
+                    )}
+                  </div>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={skip}
+                      onChange={(e) => Skip(e.target.checked)}
+                    />
+                    跳过连续相同画面
+                  </label>{" "}
+                  <label>
+                    导入截图{" "}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg"
+                      onChange={(e) => {
+                        const f = e.target.files[0];
+                        if (f && video.current)
+                          run(() =>
+                            drawBlob(f, (im) => take(true, false, false, im)),
+                          );
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                </>
+              )}
+              {host.book && caps.canReadProgress && (
                 <label>
                   <input
                     type="checkbox"
@@ -801,7 +918,7 @@ export default function Video({ clip, host, close, Annotation }) {
                   播放时跟随笔记页
                 </label>
               )}
-              {clip.url && navigator.clipboard?.writeText && (
+              {clip.url && caps.canReadProgress && navigator.clipboard?.writeText && (
                 <button
                   onClick={() =>
                     run(async () => {
@@ -813,7 +930,7 @@ export default function Video({ clip, host, close, Annotation }) {
                   复制时间链接
                 </button>
               )}
-              {host.book && clip.url && (
+              {host.book && clip.url && caps.canCapture && (
                 <label>
                   <input
                     type="checkbox"
@@ -823,7 +940,7 @@ export default function Video({ clip, host, close, Annotation }) {
                   为之后插入的截图添加 PDF 原视频链接（将包含完整网址）
                 </label>
               )}
-              <small>{clip.url || "本机文件 · " + clip.title}</small>
+              <small>{clip.video?.canonicalUrl || clip.url || "本机文件 · " + clip.title}</small>
             </>
           ) : (
             <>

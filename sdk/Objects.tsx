@@ -8,9 +8,10 @@ import {
   exportLib,
   exportMathObject,
   importMathObject,
+  exportExcalidrawFile,
 } from "./portable";
 import { detect, storeFile } from "./media";
-import React, { useState, useEffect, useRef, useLayoutEffect } from "react";
+import React, { useState, useEffect, useRef, useLayoutEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { getStroke } from "perfect-freehand";
 import { PlusCircle } from "lucide-react";
@@ -28,6 +29,14 @@ import {
   VW,
   VH,
 } from "./core";
+import {
+  capabilitiesFor,
+  parseVideoInput,
+  providerLabel,
+  resolveVideoSource,
+} from "./video/providers";
+import { pauseAll } from "./video/playbackManager";
+import { validateVideoUrl } from "./video/security";
 import { modify, tx } from "../notebook/model";
 import "./plugins";
 import "./objects.css";
@@ -142,13 +151,22 @@ function Annotation({
     </svg>
   );
 }
-function Runtime({ id, data, mode, save, erase, retry, snap }) {
+function Runtime({ id, data, mode, save, erase, retry, snap, onForceStop }) {
   const ref = useRef<HTMLDivElement>(null),
     inst = useRef<Instance>(),
-    latest = useRef(save);
+    latest = useRef(save),
+    forceStopRef = useRef(onForceStop);
   latest.current = save;
+  forceStopRef.current = onForceStop;
   const [status, S] = useState("正在加载…"),
     [missing, setMissing] = useState(false);
+  useEffect(() => {
+    const onVis = () => {
+      if (document.hidden) inst.current?.pause?.();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
   useEffect(() => {
     let alive = true,
       blob = "",
@@ -174,7 +192,11 @@ function Runtime({ id, data, mode, save, erase, retry, snap }) {
           throw Error("当前设备缺少原文件");
         }
         source = blob = URL.createObjectURL(file);
-      } else source = validate(data.url);
+      } else {
+        source = data.video?.embedUrl
+          ? validateVideoUrl(data.video.canonicalUrl || data.url)
+          : validate(data.url);
+      }
       inst.current = plugins.get(data.type)!.mount({
         root,
         source,
@@ -185,6 +207,9 @@ function Runtime({ id, data, mode, save, erase, retry, snap }) {
         },
         ready: () => finish(),
         error: finish,
+        onForceStop: () => {
+          if (alive) forceStopRef.current?.();
+        },
       });
       snap.current = inst.current?.snapshot;
       observer.observe(root);
@@ -259,6 +284,21 @@ function Runtime({ id, data, mode, save, erase, retry, snap }) {
               </label>
             )}
             <button onClick={retry}>重试</button>
+            {!data.asset && (data.video?.canonicalUrl || data.url) && (
+              <button
+                onClick={() => {
+                  try {
+                    window.open(
+                      validateVideoUrl(data.video?.canonicalUrl || data.url),
+                      "_blank",
+                      "noopener,noreferrer",
+                    );
+                  } catch {}
+                }}
+              >
+                外部打开原视频
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -283,6 +323,7 @@ export default function Objects({
   }, [notebook?.book.id]);
   function launch(source) {
     reset();
+    pauseAll();
     notebook?.collapse();
     if (
       !source ||
@@ -301,6 +342,9 @@ export default function Objects({
     [dialog, D] = useState(false),
     [draft, F] = useState<Resource>(empty),
     [error, E] = useState(""),
+    [resolving, setResolving] = useState(false),
+    [resolveHint, setResolveHint] = useState(""),
+    [fallbackUrl, setFallbackUrl] = useState(""),
     [more, B] = useState(false),
     [full, H] = useState(false),
     [erase, A] = useState(false),
@@ -314,12 +358,20 @@ export default function Objects({
   const box = useRef<HTMLDivElement>(null),
     bar = useRef<HTMLDivElement>(null);
   const d = dataOf(item);
+  const parsedDraft = useMemo(
+    () => (draft.asset ? null : parseVideoInput(draft.url)),
+    [draft.url, draft.asset],
+  );
+  const videoCaps = useMemo(() => (d ? capabilitiesFor(d) : null), [d]);
   function reset() {
     M("object");
     H(false);
     B(false);
     A(false);
   }
+  useEffect(() => {
+    reset();
+  }, [notebook?.page?.id]);
   useLayoutEffect(() => {
     const check = () => {
       const a = api.getAppState(),
@@ -370,7 +422,7 @@ export default function Objects({
       .catch(() => {});
   }, [dialog]);
   useLayoutEffect(() => {
-    if (!item || !d) return;
+    if (!item || !d || dialog) return;
     let frame;
     function place() {
       if (!box.current || !bar.current) return;
@@ -440,7 +492,7 @@ export default function Objects({
     const off = api.onChange?.(placeOnce);
     window.addEventListener("resize", placeOnce);
     const ro = new ResizeObserver(placeOnce);
-    ro.observe(bar.current);
+    if (bar.current) ro.observe(bar.current);
     if (surface?.current) ro.observe(surface.current);
     return () => {
       off?.();
@@ -449,7 +501,18 @@ export default function Objects({
       cancelAnimationFrame(frame);
       window.removeEventListener("scroll", placeOnce, true);
     };
-  }, [api, item, mode, more, full]);
+  }, [api, item, mode, more, full, dialog]);
+  useEffect(() => {
+    if (mode === "object" || full || !box.current) return;
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        if (entry && !entry.isIntersecting) reset();
+      },
+      { threshold: 0.01 },
+    );
+    io.observe(box.current);
+    return () => io.disconnect();
+  }, [mode, full, item?.id]);
   function patch(fields) {
     const e = api.getSceneElements().find((e) => e.id === item.id);
     if (e) tx(api, new Map([[e.id, modify(e, fields)]]), [], [e]);
@@ -470,24 +533,96 @@ export default function Objects({
   function open(edit = false) {
     reset();
     E("");
+    setResolveHint("");
+    setFallbackUrl("");
     J(edit);
     Q("");
     setCategory("全部");
     F(
       edit
         ? {
-            url: d.url,
+            url: d.video?.canonicalUrl || d.url,
             type: d.type,
             title: d.title,
             bridge: d.bridge,
             asset: d.asset,
             category: d.category || "",
+            ...(d.video ? { video: d.video } : {}),
           }
         : empty,
     );
     D(true);
   }
-  function resource(raw) {
+  async function resolveDraft(inputText: string, baseDraft: Resource) {
+    setResolving(true);
+    setFallbackUrl("");
+    setResolveHint("");
+    try {
+      const res = await resolveVideoSource(inputText);
+      if (!res.ok || !res.meta) {
+        if (res.meta?.canonicalUrl) setFallbackUrl(res.meta.canonicalUrl);
+        throw Error(res.error || "无法解析该视频链接");
+      }
+      const next: Resource = {
+        ...baseDraft,
+        type: "video",
+        url: res.meta.canonicalUrl || validateVideoUrl(inputText),
+        title: baseDraft.title.trim() || res.meta.title || "",
+        bridge: false,
+        video: res.meta,
+      };
+      F(next);
+      setResolveHint(
+        "已识别 " +
+          providerLabel(res.meta.provider) +
+          (res.meta.aspectRatio && res.meta.aspectRatio < 0.9 ? " · 竖屏比例" : "") +
+          (res.meta.title ? " · " + res.meta.title.slice(0, 28) : ""),
+      );
+      E("");
+      return next;
+    } catch (err: any) {
+      E(err?.message || "解析失败");
+      return null;
+    } finally {
+      setResolving(false);
+    }
+  }
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        dialog ||
+        api.getAppState?.().viewModeEnabled ||
+        target?.closest("input,textarea,select,math-field,[contenteditable='true']") ||
+        document.querySelector(".mo-screen, .veil, .a4-text-editor")
+      ) {
+        return;
+      }
+      const text = e.clipboardData?.getData("text/plain")?.trim() || "";
+      if (!text || text.startsWith("{") || text.startsWith("[")) return;
+      const parsed = parseVideoInput(text);
+      if (!parsed) return;
+      e.preventDefault();
+      e.stopPropagation();
+      reset();
+      E("");
+      J(false);
+      Q("");
+      setCategory("全部");
+      const seeded: Resource = {
+        url: text,
+        title: parsed.hintTitle || "",
+        type: "video",
+        bridge: false,
+      };
+      F(seeded);
+      D(true);
+      resolveDraft(text, seeded);
+    };
+    window.addEventListener("paste", onPaste, true);
+    return () => window.removeEventListener("paste", onPaste, true);
+  }, [dialog, api]);
+  function resource(raw: Resource) {
     const url = raw.asset ? "" : validate(raw.url.trim());
     const cat = typeof raw.category === "string" ? raw.category.trim().slice(0, 32) : "";
     return {
@@ -495,15 +630,23 @@ export default function Objects({
       url,
       title:
         raw.title.trim().slice(0, 96) ||
+        raw.video?.title ||
         (url ? new URL(url).hostname : "本机文件"),
       bridge: !!raw.bridge,
       asset: raw.asset,
       ...(cat ? { category: cat } : {}),
+      ...(raw.type === "video" && raw.video ? { video: raw.video } : {}),
     };
   }
-  async function insert(raw, collect = false) {
+  async function insert(raw: Resource, collect = false) {
     try {
-      const r = resource(raw);
+      let currentDraft = raw;
+      if (!raw.asset && raw.type === "video" && parseVideoInput(raw.url) && !raw.video) {
+        const resolved = await resolveDraft(raw.url, raw);
+        if (!resolved) return;
+        currentDraft = resolved;
+      }
+      const r = resource(currentDraft);
       if (collect) {
         await update(key, (v = []) => [
           r,
@@ -513,9 +656,22 @@ export default function Objects({
         E("");
         return;
       }
-      const { cx, cy } = geometry(api, surface?.current),
-        width = paper ? 620 : 560,
-        height = (width * 9) / 16;
+      const { cx, cy } = geometry(api, surface?.current);
+      const ratio =
+        r.type === "video" &&
+        Number.isFinite(r.video?.aspectRatio) &&
+        r.video!.aspectRatio! > 0
+          ? r.video!.aspectRatio!
+          : 16 / 9;
+      let width = ratio < 0.9 ? (paper ? 360 : 340) : paper ? 620 : 560;
+      let height = Math.round(width / ratio);
+      if (paper) {
+        const maxH = (notebook?.pageBox?.height || (297 * 96) / 25.4) * 0.72;
+        if (height > maxH) {
+          height = Math.round(maxH);
+          width = Math.round(height * ratio);
+        }
+      }
       if (editing && !d) throw Error("请重新选择对象");
       if (paper) select("rect");
       else api.setActiveTool({ type: "selection" });
@@ -527,7 +683,9 @@ export default function Objects({
           pluginVersion: plugins.get(r.type).version,
           ink: editing ? d.ink : [],
         },
-        { width, height, x: cx - width / 2, y: cy - height / 2 },
+        editing
+          ? {}
+          : { width, height, x: cx - width / 2, y: cy - height / 2 },
         editing ? item : null,
       );
       D(false);
@@ -674,11 +832,16 @@ export default function Objects({
                     erase={erase}
                     save={save}
                     retry={reload}
+                    onForceStop={reset}
                   />
                 )}
               </div>
               <div className="mo-bar" ref={bar}>
-                <button aria-pressed={!active} onClick={reset}>
+                <button
+                  aria-pressed={!active}
+                  title="编辑模式（可移动、缩放与锁定）"
+                  onClick={reset}
+                >
                   对象
                 </button>
                 {d.type === "video" && (
@@ -691,6 +854,7 @@ export default function Objects({
                         asset: d.asset,
                         url: d.url,
                         title: d.title,
+                        ...(d.video ? { video: d.video } : {}),
                         time: v?.currentTime ?? (Number(d.state) || 0),
                         resume: !v,
                       });
@@ -703,6 +867,11 @@ export default function Objects({
                   <>
                     <button
                       aria-pressed={mode === "interactive"}
+                      title={
+                        d.type === "video"
+                          ? "播放模式（在画布内唤醒播放器）"
+                          : "交互模式"
+                      }
                       onClick={() => run("interactive")}
                     >
                       交互
@@ -755,7 +924,8 @@ export default function Objects({
                     )}
                     {active &&
                       !item.locked &&
-                      ["image", "video"].includes(d.type) && (
+                      (d.type === "image" ||
+                        (d.type === "video" && videoCaps?.canCapture)) && (
                         <button
                           onClick={async () => {
                             try {
@@ -790,6 +960,18 @@ export default function Objects({
                       }}
                     >
                       导出 .mathobject
+                    </button>
+                    <button
+                      onClick={() => {
+                        try {
+                          exportExcalidrawFile(item, d, api);
+                        } catch (e) {
+                          alert(e.message);
+                        }
+                        B(false);
+                      }}
+                    >
+                      导出 .excalidraw
                     </button>
                     {!d.asset && d.url && (
                       <button
@@ -831,6 +1013,54 @@ export default function Objects({
                     </button>
                     {!item.locked && (
                       <>
+                        {d.type === "video" &&
+                          [
+                            ["16:9 横屏", 16 / 9],
+                            ["9:16 竖屏", 9 / 16],
+                          ].map(([label, r]) => (
+                            <button
+                              key={String(label)}
+                              onClick={() => {
+                                const nextRatio = Number(r);
+                                const nextW =
+                                  nextRatio < 0.9
+                                    ? Math.min(item.width, paper ? 380 : 360)
+                                    : item.width;
+                                let nextH = nextW / nextRatio;
+                                let clampedW = nextW;
+                                if (paper) {
+                                  const ph =
+                                    notebook?.pageBox?.height ||
+                                    notebook?.page?.height ||
+                                    (297 * 96) / 25.4;
+                                  if (nextH > ph - 24) {
+                                    nextH = ph - 24;
+                                    clampedW = nextH * nextRatio;
+                                  }
+                                }
+                                const nextData: ObjectData = {
+                                  ...d,
+                                  video: {
+                                    ...(d.video || {
+                                      provider: capabilitiesFor(d).canCapture
+                                        ? "mp4"
+                                        : "youtube",
+                                    }),
+                                    aspectRatio: nextRatio,
+                                  },
+                                };
+                                write(
+                                  api,
+                                  nextData,
+                                  { width: clampedW, height: nextH },
+                                  item,
+                                );
+                                B(false);
+                              }}
+                            >
+                              {label}
+                            </button>
+                          ))}
                         <button onClick={() => open(true)}>编辑资源</button>
                         {[1.15, 1 / 1.15].map((k) => (
                           <button
@@ -958,18 +1188,39 @@ export default function Objects({
                 <input
                   aria-label="资源链接"
                   autoFocus
-                  placeholder="粘贴网页、实验或课件链接"
+                  placeholder="粘贴视频分享文本/链接（抖音/B站/YouTube/TikTok/Vimeo/MP4/WebM/HLS）、网页或实验"
                   value={draft.url}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setResolveHint("");
+                    setFallbackUrl("");
                     F({
                       ...draft,
-                      url: e.target.value,
+                      url: v,
                       asset: undefined,
-                      type: detect(e.target.value),
+                      video: undefined,
+                      type: detect(v),
                       bridge: false,
-                    })
-                  }
+                    });
+                  }}
                 />
+                {parsedDraft && !draft.asset && (
+                  <div className="mo-detect">
+                    <span>
+                      识别平台：{providerLabel(parsedDraft.provider)}
+                      {parsedDraft.isPortraitHint ? " · 竖屏" : ""}
+                      {parsedDraft.isShortUrl ? " · 短链接需服务端展开" : ""}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={resolving}
+                      onClick={() => resolveDraft(draft.url, draft)}
+                    >
+                      {resolving ? "解析中…" : "解析信息"}
+                    </button>
+                  </div>
+                )}
+                {resolveHint && <small>{resolveHint}</small>}
                 <div className="mo-local">
                   <label>
                     本机文件
@@ -1067,20 +1318,40 @@ export default function Objects({
                 <small>
                   选中后点击交互才会联网。网站可能限制嵌入，链接会随文档保存与共享。
                 </small>
-                {error && <p role="alert">{error}</p>}
+                {error && (
+                  <div role="alert">
+                    <p>{error}</p>
+                    {fallbackUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          try {
+                            window.open(
+                              validateVideoUrl(fallbackUrl),
+                              "_blank",
+                              "noopener,noreferrer",
+                            );
+                          } catch {}
+                        }}
+                      >
+                        外部打开原视频
+                      </button>
+                    )}
+                  </div>
+                )}
                 <div>
                   <button
-                    disabled={!fileReady}
+                    disabled={!fileReady || resolving}
                     onClick={() => insert(draft, true)}
                   >
                     收藏到资源中心
                   </button>
                   <button
                     className="mo-ok"
-                    disabled={!fileReady}
+                    disabled={!fileReady || resolving}
                     onClick={() => insert(draft)}
                   >
-                    {editing ? "更新对象" : "插入当前页"}
+                    {resolving ? "解析中…" : editing ? "更新对象" : "插入当前页"}
                   </button>
                 </div>
                 <div>

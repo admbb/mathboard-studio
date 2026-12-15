@@ -2,8 +2,11 @@ import { register, Context, Mode } from "./core";
 import { set } from "idb-keyval";
 import { uid } from "../notebook/model";
 import { sha256Hex } from "./hash";
+import { parseVideoInput } from "./video/providers";
+import { mountVideoProvider } from "./video/player";
 
 export function detect(url: string) {
+  if (parseVideoInput(url)) return "video";
   const path = url.split(/[?#]/)[0].toLowerCase();
   if (/\.(gif|apng|png|jpe?g|webp|avif|svg)$/.test(path)) return "image";
   if (/\.(mp4|m4v|webm|ogv|mov)$/.test(path)) return "video";
@@ -30,6 +33,18 @@ export async function storeFile(f: File) {
   return { title: f.name, url: "", asset, type };
 }
 function media(c: Context) {
+  if (c.data.type === "video") {
+    return mountVideoProvider({
+      root: c.root,
+      id: c.id,
+      source: c.source,
+      data: c.data,
+      onSaveProgress: (t) => c.save(t),
+      onReady: () => c.ready(),
+      onError: (msg) => c.error(msg),
+      onForceStop: () => c.onForceStop?.(),
+    });
+  }
   const image = c.data.type === "image";
   const el = image
     ? new Image()
