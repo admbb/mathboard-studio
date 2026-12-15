@@ -2,7 +2,7 @@ import { DragSnap, paintGuides } from "../layout/snap";
 import { prefs as layoutPrefs, blockId } from "../layout/engine";
 import Objects from "../sdk/Objects";
 import Switch from "../studio/Switch";
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { Suspense, useState, useEffect, useRef, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import { get } from "idb-keyval";
 import {
@@ -38,6 +38,8 @@ import {
   ZoomOut,
   Pin,
   Search,
+  Calculator,
+  Compass,
 } from "lucide-react";
 import {
   W,
@@ -69,6 +71,9 @@ import { Mer } from "../Mer";
 import FormulaModal from "./FormulaModal";
 import "katex/dist/katex.min.css";
 import "./paper.css";
+
+const Calc = React.lazy(() => import("../calc/Calc"));
+const GeoAdapter = React.lazy(() => import("./GeoAdapter"));
 
 const colors = ["#192534", "#205fc9", "#cb3547", "#178663", "#854ec0"];
 const marker = ["#ffda21", "#8ceb46", "#ff859c", "#53caff", "#bba2fa"];
@@ -404,7 +409,12 @@ function App() {
       wMm: 210,
       hMm: 297,
     }),
-    [exportMode, setExportMode] = useState("annotated");
+    [exportMode, setExportMode] = useState("annotated"),
+    [calcReady, setCalcReady] = useState(false),
+    [calcOpen, setCalcOpen] = useState(false),
+    [calcSeed, setCalcSeed] = useState(null),
+    [geoOrigin, setGeoOrigin] = useState(""),
+    [geoSession, setGeoSession] = useState(null);
 
   const area = useRef(),
     surface = useRef(),
@@ -541,6 +551,8 @@ function App() {
     setPdfHits([]);
     setPdfQuery("");
     setMissingBanner("");
+    setCalcOpen(false);
+    setGeoSession(null);
     files.current = {};
     persist(next, null, false);
   }
@@ -587,6 +599,39 @@ function App() {
   useEffect(() => {
     if (area.current) area.current.scrollTop = 0;
   }, [doc?.active]);
+
+  useEffect(() => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 2500);
+    fetch("/api/calc/health", { signal: ctl.signal })
+      .then((r) => {
+        if (r.ok) setCalcReady(true);
+      })
+      .catch(() => {});
+
+    let candidate = "";
+    if (
+      window.location.hostname === "127.0.0.1" ||
+      window.location.hostname === "localhost"
+    ) {
+      const qp = new URLSearchParams(window.location.search).get("ggb") || "";
+      candidate = /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(qp)
+        ? qp
+        : "http://127.0.0.1:5003";
+    } else {
+      candidate = "https://192.168.100.82:5445";
+    }
+    fetch(candidate + "/health", { signal: ctl.signal })
+      .then((r) => {
+        if (r.ok) setGeoOrigin(candidate);
+      })
+      .catch(() => {});
+
+    return () => {
+      clearTimeout(timer);
+      ctl.abort();
+    };
+  }, []);
 
   // Watch if current page background failed due to missing PDF
   useEffect(() => {
@@ -949,7 +994,9 @@ function App() {
       }
       const hit = page.items.findLast(
         (i) =>
-          (i.customData?.mathObject || i.customData?.videoFrame) &&
+          (i.customData?.mathObject ||
+            i.customData?.videoFrame ||
+            i.customData?.geogebra) &&
           x >= i.x &&
           y >= i.y &&
           x <= i.x + i.width &&
@@ -1224,6 +1271,8 @@ function App() {
         mer ||
         modal ||
         formulaEdit ||
+        calcOpen ||
+        geoSession ||
         editingTitle ||
         busy ||
         gesture.current ||
@@ -1285,6 +1334,16 @@ function App() {
     ["rect", "框选", Maximize],
     ["hand", "滚动", Hand],
   ];
+
+  const geoSel =
+    sel.length === 1 && sel[0]?.customData?.geogebra?.schema === 1
+      ? sel[0]
+      : null;
+
+  function openCalc(seed = null) {
+    setCalcSeed(seed);
+    setCalcOpen(true);
+  }
 
   const hasPdfPages = doc.pages.some((p) => p.source);
   const subjects = [
@@ -2084,6 +2143,31 @@ function App() {
             icon={SquareFunction}
             onClick={() => setFormulaEdit({ initial: "", target: null })}
           />
+          {calcReady && (
+            <Btn
+              name="SymPy 计算"
+              icon={Calculator}
+              onClick={() => {
+                const latex =
+                  sel.length === 1 ? sel[0]?.customData?.excalimath_latex : "";
+                openCalc(
+                  latex
+                    ? {
+                        expr: latex,
+                        op: latex.includes("aligned") ? "steps" : "simplify",
+                      }
+                    : null,
+                );
+              }}
+            />
+          )}
+          {geoOrigin && (
+            <Btn
+              name={geoSel ? "编辑构造" : "GeoGebra"}
+              icon={Compass}
+              onClick={() => setGeoSession({ item: geoSel || null })}
+            />
+          )}
           {sel.length === 1 && sel[0].customData?.excalimath_latex ? (
             <Btn
               name="编辑公式"
@@ -2113,6 +2197,7 @@ function App() {
           initial={mer}
           standalone
           renderFormula={formula}
+          onCalc={calcReady ? (detail) => openCalc(detail) : null}
           onClose={() => A("")}
           onInsert={put}
         />
@@ -2123,12 +2208,102 @@ function App() {
           initial={formulaEdit.initial}
           editing={!!formulaEdit.target}
           renderFormula={formula}
+          onCalc={
+            calcReady
+              ? (tex) =>
+                  openCalc({
+                    expr: tex,
+                    op: tex.includes("aligned") ? "steps" : "simplify",
+                  })
+              : null
+          }
           onClose={() => setFormulaEdit(null)}
           onConfirm={(tex, svg, w, h) => {
             put(tex, svg, w, h, formulaEdit.target);
             setFormulaEdit(null);
           }}
         />
+      )}
+
+      {calcOpen && calcReady && (
+        <div
+          className="veil"
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Escape") setCalcOpen(false);
+          }}
+        >
+          <section
+            className="a4-calc-modal"
+            role="dialog"
+            aria-label="SymPy 符号计算"
+            aria-modal="true"
+          >
+            <div className="row">
+              <h2>SymPy 符号计算</h2>
+              <Btn name="关闭" icon={X} onClick={() => setCalcOpen(false)} />
+            </div>
+            <Suspense fallback={<p>正在加载 SymPy 面板…</p>}>
+              <Calc
+                key={JSON.stringify(calcSeed || {})}
+                endpoint="/api/calc"
+                renderFormula={formula}
+                seed={calcSeed}
+                onPlot={
+                  geoOrigin
+                    ? (expr) => {
+                        setCalcOpen(false);
+                        setGeoSession({ plot: expr, item: null });
+                      }
+                    : null
+                }
+                insert={(tex, svg, w, h) => {
+                  put(tex, svg, w, h);
+                  setCalcOpen(false);
+                }}
+              />
+            </Suspense>
+          </section>
+        </div>
+      )}
+
+      {geoOrigin && (geoSession || geoSel) && (
+        <Suspense fallback={null}>
+          <GeoAdapter
+            geoOrigin={geoOrigin}
+            api={api}
+            surface={surface}
+            page={page}
+            pw={pw}
+            ph={ph}
+            selectedItem={geoSel}
+            session={geoSession}
+            onCloseSession={() => setGeoSession(null)}
+            onOpenEdit={(item) => setGeoSession({ item })}
+            onToggleLock={(item) => {
+              const cur = apiRef.current.page;
+              if (!cur) return;
+              apiRef.current.change(
+                {
+                  items: cur.items.map((el) =>
+                    el.id === item.id ? modify(el, { locked: !el.locked }) : el,
+                  ),
+                },
+                [item.id],
+              );
+            }}
+            onCommit={(updated, replaceId) => {
+              const cur = apiRef.current.page;
+              if (!cur) return updated;
+              const nextItems = replaceId
+                ? cur.items.map((el) => (el.id === replaceId ? updated : el))
+                : [...cur.items, updated];
+              apiRef.current.change({ items: nextItems }, [updated.id]);
+              T("rect");
+              return updated;
+            }}
+          />
+        </Suspense>
       )}
 
       {modal === "shelf" && (

@@ -54,9 +54,14 @@ cases = [
     ("verify", "sqrt(x^2)", "different", dict(other="x")),
     ("solve", "x=x", "mathbb"),
     ("solve", "1/x>0", "infty"),
+    ("exact", "(-8)^(1/3)", "-2"),
+    ("verify", "sqrt(x^2)", "equivalent", dict(other="x", domain="positive")),
+    ("verify", "log(x^2)", "domain", dict(other="2*log(x)")),
+    ("simplify", "sqrt(x+1)", "sqrt"),
 ]
 if __name__ == "__main__":
     failed = []
+    assert calculate(Task(op="simplify", expr="sqrt(x^2+1)").model_dump())["graph"] == "sqrt(x^2 + 1)"
     for op, expr, expected, *options in cases:
         try:
             q = Task(op=op, expr=expr, **(options[0] if options else {}))

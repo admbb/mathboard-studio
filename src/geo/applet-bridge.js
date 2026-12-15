@@ -1,10 +1,23 @@
 (() => {
-  const origin =
+  const defaultOrigin =
     location.protocol === "https:"
       ? "https://192.168.100.82:5443"
       : "http://127.0.0.1:5000";
+  const allowed = new Set(
+    location.protocol === "https:"
+      ? ["https://192.168.100.82:5443", "http://192.168.100.82:5080"]
+      : ["http://127.0.0.1:5000", "http://192.168.100.82:5080"],
+  );
+  const qp = new URLSearchParams(location.search).get("p") || "";
+  if (
+    location.hostname === "127.0.0.1" &&
+    /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(qp)
+  ) {
+    allowed.add(qp);
+  }
+  let targetOrigin = allowed.has(qp) ? qp : defaultOrigin;
   const send = (type, data = {}) =>
-    parent.postMessage({ type, ...data }, origin);
+    parent.postMessage({ type, ...data }, targetOrigin);
   let api,
     started = false;
   let timer,
@@ -51,7 +64,8 @@
   }
   const fail = (e) => send("error", { error: String(e?.message || e) });
   window.addEventListener("message", (ev) => {
-    if (ev.source !== parent || ev.origin !== origin) return;
+    if (ev.source !== parent || !allowed.has(ev.origin)) return;
+    targetOrigin = ev.origin;
     const { action, mode, source, local, format, compact, viewport } =
       ev.data || {};
     try {
@@ -162,7 +176,7 @@
         if (
           typeof expr !== "string" ||
           expr.length > 500 ||
-          !/^(?:sin|cos|tan|exp|ln|abs|pi|[ x0-9+*/^().-])+$/.test(expr) ||
+          !/^(?:sin|cos|tan|exp|ln|abs|sqrt|pi|[ x0-9+*/^().-])+$/.test(expr) ||
           !api.evalCommand("f(x)=" + expr)
         )
           throw Error("函数无法绘制，请检查表达式。");

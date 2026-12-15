@@ -112,7 +112,7 @@ def chart(z, x):
     ):
         return None
     if any(
-        f.func not in {m.sin, m.cos, m.tan, m.exp, m.log, m.Abs}
+        f.func not in {m.sin, m.cos, m.tan, m.exp, m.log, m.Abs, m.sqrt}
         for f in z.atoms(m.Function)
     ):
         return None
@@ -120,7 +120,7 @@ def chart(z, x):
         return None
     s = str(z).replace("**", "^").replace("Abs", "abs").replace("log", "ln")
     if len(s) <= 480 and re.fullmatch(
-        r"(?:sin|cos|tan|exp|ln|abs|pi|[ xE0-9+*/^().-])+", s
+        r"(?:sin|cos|tan|exp|ln|abs|sqrt|pi|[ xE0-9+*/^().-])+", s
     ):
         return s.replace("E", "exp(1)")
 

@@ -31,6 +31,7 @@ export function Mer({
   onInsert,
   standalone = false,
   renderFormula = renderLatexToSvg,
+  onCalc = null,
 }) {
   const [target, setTarget] = useState(null),
     [cropped, setCropped] = useState(false);
@@ -521,19 +522,17 @@ export function Mer({
               >
                 复制 LaTeX
               </button>
-              {!standalone && (
+              {(!standalone || onCalc) && (
                 <button
                   disabled={!valid || busy}
                   onClick={() => {
                     onClose();
-                    window.dispatchEvent(
-                      new CustomEvent("mb-calc", {
-                        detail: {
-                          expr: tex,
-                          op: tex.includes("aligned") ? "steps" : undefined,
-                        },
-                      }),
-                    );
+                    const detail = {
+                      expr: tex,
+                      op: tex.includes("aligned") ? "steps" : undefined,
+                    };
+                    if (onCalc) onCalc(detail);
+                    else window.dispatchEvent(new CustomEvent("mb-calc", { detail }));
                   }}
                 >
                   发送至 SymPy

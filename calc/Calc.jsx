@@ -62,7 +62,7 @@ function read() {
     return [];
   }
 }
-const endpoint =
+const defaultEndpoint =
   location.protocol === "https:"
     ? "https://192.168.100.82:5446"
     : "http://127.0.0.1:5004";
@@ -111,7 +111,13 @@ function Tex({ v }) {
     />
   );
 }
-export default function Calc({ seed, insert }) {
+export default function Calc({
+  seed,
+  insert,
+  endpoint = defaultEndpoint,
+  renderFormula = renderLatexToSvg,
+  onPlot,
+}) {
   const [q, Q] = useState({ ...defaults, ...seed }),
     [live, L] = useState(false),
     [out, O] = useState(),
@@ -389,7 +395,7 @@ export default function Calc({ seed, insert }) {
                       ].includes(op)
                         ? "\\quad (" + out.conditions.join(",\\;") + ")"
                         : "");
-                    const r = renderLatexToSvg(v);
+                    const r = renderFormula(v);
                     insert(v, r.svg, r.width, r.height);
                     M("已插入白板");
                   } catch {
@@ -401,12 +407,14 @@ export default function Calc({ seed, insert }) {
               </button>
             </div>
           )}
-          {out.graph && (
+          {out.graph && onPlot !== null && (
             <button
               onClick={() =>
-                window.dispatchEvent(
-                  new CustomEvent("mb-plot", { detail: out.graph }),
-                )
+                typeof onPlot === "function"
+                  ? onPlot(out.graph)
+                  : window.dispatchEvent(
+                      new CustomEvent("mb-plot", { detail: out.graph }),
+                    )
               }
             >
               发送至 GeoGebra · 绘制函数

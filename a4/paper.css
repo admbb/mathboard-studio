@@ -644,6 +644,78 @@ footer span {
 .a4-fm-actions {
   justify-content: flex-end;
 }
+.a4-calc-modal {
+  width: min(560px, 95vw);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  --paper: #ffffff;
+  --ink: #1a273b;
+  --mute: #637287;
+  --rule: #d4dde9;
+  --accent: #2065ce;
+  --tint: #e3eeff;
+}
+.a4-calc-modal h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.a4-calc-modal .calc {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.a4-calc-modal .calc :is(select, input, textarea, math-field, button) {
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 6px 8px;
+  min-height: 36px;
+}
+.a4-calc-modal .calc button.primary {
+  background: #2065ce;
+  color: #fff;
+  border-color: #2065ce;
+}
+.a4-calc-modal .calc [role="alert"] {
+  position: static;
+  transform: none;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.a4-geo-mini {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  max-width: 92vw;
+  background: #fff;
+  border: 1px solid #dbe2ed;
+  border-radius: 12px;
+  padding: 4px 6px;
+  box-shadow: 0 3px 14px #1227551a;
+}
+.a4-geo-mini button {
+  min-height: 34px;
+  min-width: auto;
+  padding: 4px 10px;
+  border-radius: 9px;
+  font-size: 13px;
+  background: #f4f7fc;
+  white-space: nowrap;
+}
+.a4-geo-mini button:hover {
+  background: #e3eeff;
+  color: #125ac9;
+}
+.a4-geo-mini small {
+  color: #637287;
+  white-space: nowrap;
+  padding: 0 4px;
+}
 [role="alert"] {
   position: fixed;
   z-index: 4000;
@@ -801,4 +873,21 @@ footer span {
 :root[data-theme="dark"] .pages small,
 :root[data-theme="dark"] footer span {
   color: #afc3df;
+}
+:root[data-theme="dark"] .a4-calc-modal {
+  --paper: #1c2533;
+  --ink: #e4ebfa;
+  --mute: #afc3df;
+  --rule: #344359;
+  --accent: #6ea8ff;
+  --tint: #233e66;
+}
+:root[data-theme="dark"] .a4-geo-mini {
+  background: #242e3e;
+  border-color: #344359;
+  color: #e4ebfa;
+}
+:root[data-theme="dark"] .a4-geo-mini button {
+  background: #2b384c;
+  color: #dbe6fb;
 }

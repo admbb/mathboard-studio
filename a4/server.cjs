@@ -2,6 +2,7 @@ const fs = require("node:fs"),
   http = require("node:http"),
   path = require("node:path");
 const proxy = require("../studio/ocr-proxy.cjs");
+const calcProxy = require("../studio/calc-proxy.cjs");
 const dir = process.env.A4_DIST
   ? path.resolve(process.env.A4_DIST)
   : path.join(__dirname, "dist");
@@ -39,6 +40,7 @@ async function handler(req, res) {
   const file = req.url.split("?")[0].slice(1) || "index.html";
   if (file === "a4-health") return res.end("MathBoard A4");
   if (file.startsWith("api/ocr/")) return proxy(req, res, authority);
+  if (file.startsWith("api/calc/")) return calcProxy(req, res, authority);
   if (!["GET", "HEAD"].includes(req.method)) return end(405);
   if (!/^[\w.-]+$/.test(file) || !Object.hasOwn(mime, file.split(".").at(-1)))
     return end(404);
