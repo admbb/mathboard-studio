@@ -19,7 +19,10 @@ export const papers = [
   "康奈尔",
   "数学作业",
 ];
-export const uid = () => crypto.randomUUID().replaceAll("-", "").slice(0, 20);
+export const uid = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(10)), (n) =>
+    n.toString(16).padStart(2, "0"),
+  ).join("");
 export const meta = (e) => e?.customData?.nbPage;
 export const pages = (api) =>
   api

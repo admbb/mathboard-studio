@@ -24,7 +24,14 @@ const style = `
 #mer .bad{color:#b63928;font-size:13px}
 @media(max-width:720px){#mer section{grid-template-columns:1fr}#mer article{padding:12px}}
 `;
-export function Mer({ api, initial, onClose, onInsert }) {
+export function Mer({
+  api,
+  initial,
+  onClose,
+  onInsert,
+  standalone = false,
+  renderFormula = renderLatexToSvg,
+}) {
   const [target, setTarget] = useState(null),
     [cropped, setCropped] = useState(false);
   const view = useRef(null),
@@ -498,7 +505,14 @@ export function Mer({ api, initial, onClose, onInsert }) {
                 disabled={!tex}
                 onClick={async () => {
                   try {
-                    await navigator.clipboard.writeText(tex);
+                    if (navigator.clipboard)
+                      await navigator.clipboard.writeText(tex);
+                    else {
+                      const box = document.querySelectorAll("#mer textarea")[1];
+                      box.focus();
+                      box.select();
+                      if (!document.execCommand("copy")) throw Error();
+                    }
                     S("已复制");
                   } catch {
                     E("请选中公式文本手动复制");
@@ -507,28 +521,30 @@ export function Mer({ api, initial, onClose, onInsert }) {
               >
                 复制 LaTeX
               </button>
-              <button
-                disabled={!valid || busy}
-                onClick={() => {
-                  onClose();
-                  window.dispatchEvent(
-                    new CustomEvent("mb-calc", {
-                      detail: {
-                        expr: tex,
-                        op: tex.includes("aligned") ? "steps" : undefined,
-                      },
-                    }),
-                  );
-                }}
-              >
-                发送至 SymPy
-              </button>
+              {!standalone && (
+                <button
+                  disabled={!valid || busy}
+                  onClick={() => {
+                    onClose();
+                    window.dispatchEvent(
+                      new CustomEvent("mb-calc", {
+                        detail: {
+                          expr: tex,
+                          op: tex.includes("aligned") ? "steps" : undefined,
+                        },
+                      }),
+                    );
+                  }}
+                >
+                  发送至 SymPy
+                </button>
+              )}
               <button
                 className="on"
                 disabled={!valid || busy}
                 onClick={() => {
                   try {
-                    const r = renderLatexToSvg(tex);
+                    const r = renderFormula(tex);
                     if (target && !cropped)
                       replaceInk(api, target, tex, r.svg, r.width, r.height);
                     else onInsert(tex, r.svg, r.width, r.height);

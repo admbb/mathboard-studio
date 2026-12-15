@@ -1,0 +1,52 @@
+const fs = require("node:fs"),
+  http = require("node:http"),
+  path = require("node:path");
+const proxy = require("../studio/ocr-proxy.cjs");
+const dir = path.join(__dirname, "dist");
+const host = "192.168.100.82",
+  port = 5080;
+const mime = {
+  html: "text/html; charset=utf-8",
+  css: "text/css",
+  js: "text/javascript",
+  woff2: "font/woff2",
+  woff: "font/woff",
+  ttf: "font/ttf",
+  mjs: "text/javascript",
+};
+async function handler(req, res) {
+  const end = (code) => res.writeHead(code).end();
+  const local = req.socket.localAddress === "127.0.0.1";
+  const authority = local
+    ? "127.0.0.1:" + req.socket.localPort
+    : host + ":" + port;
+  if (
+    req.headers.host !== authority ||
+    !(local
+      ? req.socket.remoteAddress === "127.0.0.1"
+      : req.socket.remoteAddress.startsWith("192.168.100.")) ||
+    (req.headers.origin && req.headers.origin !== "http://" + authority)
+  )
+    return end(403);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader("X-Frame-Options", "DENY");
+  const file = req.url.split("?")[0].slice(1) || "index.html";
+  if (file === "a4-health") return res.end("MathBoard A4");
+  if (file.startsWith("api/ocr/")) return proxy(req, res, authority);
+  if (!["GET", "HEAD"].includes(req.method)) return end(405);
+  if (!/^[\w.-]+$/.test(file) || !Object.hasOwn(mime, file.split(".").at(-1)))
+    return end(404);
+  const stream = fs.createReadStream(path.join(dir, file));
+  stream.on("error", () => (res.headersSent ? res.destroy() : end(404)));
+  res.setHeader("Content-Type", mime[file.split(".").at(-1)]);
+  stream.pipe(res);
+}
+function createServer() {
+  return http.createServer((req, res) =>
+    handler(req, res).catch(() => res.destroy()),
+  );
+}
+module.exports = createServer;
+if (require.main === module) createServer().listen(port, host);

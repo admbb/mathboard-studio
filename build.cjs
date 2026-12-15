@@ -7,6 +7,7 @@ const relayConfig = fs.existsSync("studio/ocr-session.json")
   ? fs.readFileSync("studio/ocr-session.json", "utf8")
   : "null";
 if (process.argv.includes("--deploy")) {
+  require("./a4/build.cjs");
   require("./studio/local-font.cjs");
   fs.copyFileSync("src/geo/applet-bridge.js", "../ggb-host/bridge.js");
 }

@@ -19,7 +19,7 @@ const bounds = (e) =>
     [0, e.height],
   ].map((p) => rotate(p, e));
 export const ink = (e) => e.type === "freedraw" || !!e.customData?.nbInk;
-function shape(e) {
+function shape(e, outline) {
   if (e.customData?.nbInk)
     return e.customData.nbInk.paths.map((poly) =>
       poly.map((r) =>
@@ -27,7 +27,7 @@ function shape(e) {
       ),
     );
   if (e.type === "freedraw") {
-    const p = window.__mbNative.outline(e);
+    const p = (outline || window.__mbNative.outline)(e);
     if (!p.length) return [];
     // Flatten native quadratic outline at quarter intervals.
     const line = [p[0]];
@@ -260,7 +260,7 @@ export function applyTool(api, points, opt) {
     ];
   }
   for (const e of targets) {
-    const paths = shape(e);
+    const paths = shape(e, api.outline);
     if (!paths.length) continue;
     const common = clip.intersection(paths, regions);
     if (!common.length || area(common) < 1e-7) continue;

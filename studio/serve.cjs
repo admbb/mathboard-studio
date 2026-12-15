@@ -41,3 +41,18 @@ if (!source.includes("studio/ocr-proxy.cjs")) {
     ),
   );
 }
+
+const launcher = "../launch.cjs";
+const boot = fs.readFileSync(launcher, "utf8");
+if (!boot.includes("math-build/a4/server.cjs")) {
+  const marker = "ensureService('http://127.0.0.1:5002/health'";
+  if (!boot.includes(marker)) throw Error("未找到白板启动器");
+  fs.writeFileSync(
+    launcher,
+    boot.replace(
+      marker,
+      "ensureService('http://192.168.100.82:5080/a4-health','math-build/a4/server.cjs','MathBoard A4').catch(()=>{});\n" +
+        marker,
+    ),
+  );
+}

@@ -1,0 +1,392 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font:
+    14px -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif;
+  color: #1a273b;
+  background: #edf1f7;
+  overscroll-behavior: none;
+}
+#app {
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+button,
+input,
+select {
+  font: inherit;
+  accent-color: #2163cf;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  position: relative;
+  border: 0;
+  background: transparent;
+  min-width: 42px;
+  min-height: 42px;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 13px;
+  padding: 6px;
+  touch-action: manipulation;
+}
+button:hover {
+  background: #f1f5fb;
+}
+button[aria-pressed="true"],
+button.current {
+  background: #e3eeff;
+  color: #125ac9;
+}
+button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+button:focus-visible {
+  outline: 2px solid #2065ce;
+}
+button small {
+  font-size: 10px;
+}
+.top,
+footer,
+.group,
+.row,
+.workspace {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.top,
+footer {
+  padding: 10px 14px;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+.group,
+aside,
+.settings,
+.veil section {
+  background: #fff;
+  border: 1px solid #dbe2ed;
+  border-radius: 18px;
+  padding: 4px;
+  box-shadow:
+    0 3px 12px #1227550a,
+    0 1px 3px #00000005;
+}
+.group {
+  gap: 1px;
+  flex: none;
+}
+.name {
+  font-weight: 600;
+  display: block;
+  max-width: 15vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette i {
+  border-radius: 50%;
+  width: 23px;
+  height: 23px;
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 0 0 1px #0001;
+}
+.palette i:has(svg) {
+  outline: 2px solid #3476cf;
+  outline-offset: 3px;
+}
+.workspace {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+  padding: 0 12px;
+  gap: 0;
+}
+aside {
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  width: 224px;
+  flex: none;
+  z-index: 2;
+}
+.row {
+  justify-content: space-between;
+  padding: 0 4px;
+  gap: 0;
+}
+.pages {
+  flex: 1;
+  overflow: auto;
+  margin-block: 6px;
+}
+.pages button {
+  width: 100%;
+  justify-content: start;
+  gap: 14px;
+  padding: 12px;
+  white-space: nowrap;
+}
+.pages svg {
+  width: 70px;
+  height: 99px;
+  box-shadow: 0 2px 6px #183c6c26;
+  background: #fff;
+}
+.pages span {
+  text-align: left;
+  font-weight: 600;
+}
+.pages small {
+  display: block;
+  margin-top: 6px;
+  color: #67758b;
+  font-size: 12px;
+  font-weight: 400;
+}
+.stage {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  display: flex;
+  padding: 14px;
+  overscroll-behavior: contain;
+}
+.page {
+  flex: none;
+  margin: auto;
+  position: relative;
+  background: white;
+  box-shadow:
+    0 4px 18px #192e511c,
+    0 1px 4px #26395012;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: crosshair;
+}
+.page > * {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+footer {
+  justify-content: center;
+  color: #165dc3;
+  font-variant-numeric: tabular-nums;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}
+footer span {
+  flex: 1;
+  color: #637287;
+  font-size: 12px;
+}
+.size {
+  text-align: right;
+}
+.settings {
+  position: absolute;
+  right: 15px;
+  top: 72px;
+  z-index: 9;
+  padding: 18px;
+  width: min(310px, 92vw);
+}
+.settings label,
+.shelf > button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 45px;
+}
+.settings button,
+.shelf .new {
+  background: #e4efff;
+  color: #175abf;
+  width: 100%;
+}
+.veil {
+  position: fixed;
+  inset: 0;
+  background: #10213b44;
+  display: grid;
+  place-items: center;
+  z-index: 12;
+}
+.veil section {
+  padding: 20px;
+  max-height: 80dvh;
+  overflow: auto;
+}
+.shelf {
+  width: min(510px, 94vw);
+}
+.shelf > button {
+  width: 100%;
+  padding-inline: 12px;
+}
+.shelf h2 {
+  font-size: 19px;
+}
+[role="alert"] {
+  position: fixed;
+  z-index: 4000;
+  top: 20%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #ffe8e1;
+  color: #952d1d;
+  padding: 12px;
+}
+@media (max-width: 1130px) {
+  .name {
+    max-width: 10vw;
+  }
+  .top {
+    gap: 5px;
+    padding-inline: 7px;
+  }
+  .top button {
+    min-width: 38px;
+  }
+}
+@media (max-width: 1010px) {
+  .top {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: space-between;
+    gap: 5px;
+  }
+  .top .group {
+    justify-self: start;
+  }
+  .top .group:last-of-type {
+    grid-row: 1;
+    grid-column: 2;
+    justify-self: end;
+  }
+  .pens {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .top .palette {
+    justify-self: end;
+  }
+  .name {
+    max-width: 28vw;
+  }
+  .settings {
+    top: 120px;
+  }
+}
+@media (max-width: 760px) {
+  aside {
+    position: absolute;
+    inset: 0 auto 0 8px;
+    box-shadow: 0 4px 35px #0b255632;
+  }
+  footer span {
+    display: none;
+  }
+  .workspace {
+    padding: 0;
+  }
+}
+@media (max-width: 610px) {
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 5px;
+    gap: 3px;
+  }
+  .top .group {
+    padding: 1px;
+  }
+  .top .group:last-of-type {
+    order: -1;
+  }
+  .top .group:first-child {
+    order: -2;
+  }
+  .name {
+    max-width: 22vw;
+  }
+  .pens,
+  .palette {
+    width: 100%;
+    justify-content: space-evenly;
+  }
+  .settings {
+    top: 148px;
+  }
+  .group button {
+    min-width: clamp(29px, 9vw, 40px);
+    padding: 4px;
+    min-height: 38px;
+  }
+  .group svg {
+    width: 19px;
+  }
+  .pens button {
+    gap: 1px;
+  }
+  footer {
+    padding: 5px 2px;
+    gap: 3px;
+    flex-wrap: wrap;
+  }
+  footer .group {
+    padding: 2px;
+  }
+  footer button {
+    font-size: 12px;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  body {
+    background: #141923;
+    color: #e4ebfa;
+  }
+  .group,
+  aside,
+  .settings,
+  .veil section {
+    background: #242e3e;
+    border-color: #344359;
+  }
+  button:hover {
+    background: #2b3d56;
+  }
+  button[aria-pressed="true"],
+  button.current {
+    background: #233e66;
+    color: #aacbff;
+  }
+  footer,
+  .pages small,
+  footer span {
+    color: #afc3df;
+  }
+}

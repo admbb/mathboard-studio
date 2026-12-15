@@ -72,8 +72,8 @@ export function replaceInk(api, target, tex, svg, width, height) {
     },
   });
   element.frameId = first.frameId;
-  element.groupIds = first.groupIds.filter((g) =>
-    originals.every((e) => e.groupIds.includes(g)),
+  element.groupIds = (first.groupIds || []).filter((g) =>
+    originals.every((e) => e.groupIds?.includes(g)),
   );
   // Keep the top stroke's stacking position. One native history item restores all strokes.
   const anchor = originals.at(-1).id;

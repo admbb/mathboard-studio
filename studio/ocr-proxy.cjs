@@ -1,7 +1,7 @@
 const http = require("node:http");
 
 // Never forward an arbitrary target or browser cookies.
-module.exports = async function ocr(req, res) {
+module.exports = async function ocr(req, res, lanAuthority) {
   const reply = (code, error) => {
     if (res.writableEnded || res.destroyed) return;
     res
@@ -16,6 +16,16 @@ module.exports = async function ocr(req, res) {
     return reply(405, "识别请求格式错误");
   if (
     (!req.socket.encrypted &&
+      !(
+        lanAuthority === "192.168.100.82:5080" &&
+        req.headers.host === lanAuthority &&
+        req.socket.remoteAddress.startsWith("192.168.100.")
+      ) &&
+      !(
+        lanAuthority === "127.0.0.1:" + req.socket.localPort &&
+        req.headers.host === lanAuthority &&
+        req.socket.remoteAddress === "127.0.0.1"
+      ) &&
       (req.headers.host !== "127.0.0.1:5000" ||
         req.socket.remoteAddress !== "127.0.0.1")) ||
     (!health &&
