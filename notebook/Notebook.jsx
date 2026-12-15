@@ -941,17 +941,6 @@ export default function Notebook({
       : [];
   const panel = (
     <div className="notebook mb-body">
-      <a
-        className="a4-entry"
-        href="http://192.168.100.82:5080/"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        打开独立 A4 笔记 ↗
-      </a>
-      <small>
-        在单独的纸页上书写，笔记保存在当前设备。下方工具用于原白板。
-      </small>
       {p && (
         <div className="pair nb-start">
           <button onClick={() => setShelf(true)}>笔记书架</button>

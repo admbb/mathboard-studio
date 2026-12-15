@@ -61,9 +61,7 @@ if (require.main === module)
         ].map(async ([w, h]) => {
           const p = await page(b, w, h, w < 1000);
           await p.snap("home" + w);
-          await p
-            .btn("数学研究")
-            .catch(() => p.selectOption(".mb-modeSelect", "1"));
+          await p.btn("公式");
           await p.snap("math" + w);
         }),
       );

@@ -94,7 +94,6 @@ body.mb #root .excalidraw-ui-top-right .UserList {
 .mb-brand,
 .mb-logo,
 .mb-actions,
-.mb-modes,
 .mb-title,
 .mb-line,
 .mb-proptitle {
@@ -125,34 +124,6 @@ body.mb #root .excalidraw-ui-top-right .UserList {
 }
 .mb-actions {
   gap: 4px;
-}
-.mb-modes {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  gap: 3px;
-  background: var(--soft);
-  padding: 3px;
-  border-radius: 10px;
-}
-#excalimath .mb-modes button {
-  font-size: 13px;
-  min-height: 32px;
-  padding: 5px 12px;
-}
-#excalimath .mb-modes button[aria-pressed="true"] {
-  background: var(--paper);
-  box-shadow: 0 1px 4px #16232119;
-  font-weight: 600;
-}
-.mb-modeSelect {
-  display: none;
-  background: var(--soft);
-  color: var(--ink);
-  font: inherit;
-  border: none;
-  border-radius: 8px;
-  padding: 7px;
 }
 #excalimath .mb-actions button:last-child {
   background: #2065ce;
@@ -415,14 +386,6 @@ body.mb:has(.Modal) .mb-pane,
 body.mb:has(.Modal) .mb-foot {
   visibility: hidden;
 }
-@media (max-width: 1140px) {
-  .mb-modes {
-    display: none;
-  }
-  .mb-modeSelect {
-    display: block;
-  }
-}
 @media (max-width: 1050px),
   (max-height: 579px),
   (pointer: coarse) and (max-width: 1366px) {
@@ -521,11 +484,6 @@ body.mb:has(.Modal) .mb-foot {
   }
   .mb-actions {
     gap: 0;
-  }
-  .mb-modeSelect {
-    position: absolute;
-    left: 52px;
-    font-size: 13px;
   }
   #excalimath .mb-actions button:last-child {
     padding: 4px;

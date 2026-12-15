@@ -1,3 +1,4 @@
+import Switch from "../studio/Switch";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { get } from "idb-keyval";
@@ -576,6 +577,7 @@ function App() {
     <>
       <header className="top">
         <div className="group">
+          <Switch paper busy={status !== "已保存至本机"} />
           <Btn
             name="笔记书架"
             icon={BookOpen}

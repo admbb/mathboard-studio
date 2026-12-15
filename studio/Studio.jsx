@@ -21,10 +21,6 @@ import {
   Shapes,
   ScanLine,
   FlaskConical,
-  Presentation,
-  NotebookPen,
-  SquareFunction,
-  CheckCheck,
   PanelRight,
   PanelLeft,
   Sun,
@@ -59,20 +55,9 @@ const list = {
   text: [Type, "文字", "T"],
   image: [Image, "图片", "9"],
 };
-const presets = [
-  [
-    "自由书写",
-    NotebookPen,
-    "selection hand freedraw eraser rectangle ellipse arrow text",
-  ],
-  [
-    "数学研究",
-    SquareFunction,
-    "selection line ellipse rectangle arrow text freedraw eraser",
-  ],
-  ["课堂教学", Presentation, "hand selection freedraw eraser arrow text"],
-  ["作业批改", CheckCheck, "selection freedraw eraser text arrow image"],
-];
+import Switch from "./Switch";
+const defaultTools =
+  "selection hand freedraw eraser rectangle ellipse arrow text";
 import "../calc/calc.css";
 import Notebook from "../notebook/Notebook";
 const Calc = React.lazy(() => import("../calc/Calc"));
@@ -86,7 +71,6 @@ const panels = {
   library: [Shapes, "素材"],
   lab: [FlaskConical, "实验"],
   settings: [Settings2, "设置"],
-  review: [CheckCheck, "批改"],
 };
 const read = (k, v) => {
   try {
@@ -203,16 +187,15 @@ export default function Studio({
   setGeo,
   children,
 }) {
-  const [mode, setMode] = usePref("mode", 0),
+  const mode = 0, // preserve the original drawing layout and pins
     [layouts, setLayouts] = usePref("layout", {}),
     [recent, setRecent] = usePref("recent", []),
     [order, setOrder] = usePref("pins", {}),
     [theme, setTheme] = usePref("theme", "system"),
     [lefty, setLefty] = usePref("lefty", false),
     [rail, setRail] = usePref("rail", true);
-  const defaultPanels = ["", "equation", "", "review"];
   const layout = layouts[mode] || {},
-    panel = layout.panel ?? defaultPanels[mode];
+    panel = layout.panel === "review" ? "" : layout.panel || "";
   const update = (patch) =>
     setLayouts((v) => ({ ...v, [mode]: { ...v[mode], ...patch } }));
   const [size, setSize] = useState([innerWidth, innerHeight]),
@@ -225,7 +208,7 @@ export default function Studio({
       (width <= 1366 && matchMedia("(pointer:coarse)").matches),
     small = width < 690,
     side = lefty && compact;
-  const pins = order[mode] || presets[mode][2].split(" ");
+  const pins = order[mode] || defaultTools.split(" ");
   const setPins = (p) => setOrder({ ...order, [mode]: p });
   const open = (id) => {
     if (mer || geo) return;
@@ -446,11 +429,6 @@ export default function Studio({
         !native(".Modal,.dropdown-menu,.context-menu")
       )
         close();
-      if (e.altKey && !e.ctrlKey && ["1", "2", "3", "4"].includes(e.key)) {
-        e.preventDefault();
-        setMode(+e.key - 1);
-        setFocus(false);
-      }
     };
     document.addEventListener("pointerdown", down, true);
     window.addEventListener("keydown", key, true);
@@ -498,11 +476,6 @@ export default function Studio({
         }
       />
     );
-  };
-  const ink = (color, kind = "freedraw") => {
-    api.updateScene({ appState: { currentItemStrokeColor: color } });
-    tool(api, kind);
-    if (compact) close();
   };
   const panelTitle = panels[panel]?.[1];
   const [shape, shortcut] = list[tools]?.slice(1) || ["绘图", ""];
@@ -559,30 +532,7 @@ export default function Studio({
               </b>
             </div>
           </div>
-          <div className="mb-modes">
-            {presets.map(([label, Icon], i) => (
-              <Btn
-                key={i}
-                label={label}
-                title={label + " · Alt + " + (i + 1)}
-                i={Icon}
-                active={i === mode}
-                onClick={() => setMode(i)}
-              />
-            ))}
-          </div>
-          <select
-            className="mb-modeSelect"
-            aria-label="工作模式"
-            value={mode}
-            onChange={(e) => setMode(+e.target.value)}
-          >
-            {presets.map(([n], i) => (
-              <option key={i} value={i}>
-                {n}
-              </option>
-            ))}
-          </select>
+          <Switch />
           <div className="mb-actions">
             <Btn
               i={Focus}
@@ -687,7 +637,7 @@ export default function Studio({
         />
         {nav("library")}
         {(width >= 550 || (!compact && width >= 430)) && nav("lab")}
-        {mode === 3 && nav("review")}
+
         <div className="mb-space" />
         {nav("settings")}
       </nav>
@@ -770,7 +720,6 @@ export default function Studio({
                   tools: "绘图工具",
                   docs: "文档与导出",
                   settings: "工作台设置",
-                  review: "作业批改",
                 }[panel]
               }
             </b>
@@ -841,7 +790,7 @@ export default function Studio({
                             ),
                         )}
                       </div>
-                      <h4>常用工具 · {presets[mode][0]}</h4>
+                      <h4>常用工具</h4>
                       <p>
                         点图钉固定，箭头调整顺序。空间不足时使用原生紧凑工具栏。
                       </p>
@@ -907,42 +856,8 @@ export default function Studio({
                       })}
                       <Btn
                         label="恢复模式默认排序"
-                        onClick={() => setPins(presets[mode][2].split(" "))}
+                        onClick={() => setPins(defaultTools.split(" "))}
                       />
-                    </>
-                  )}
-                  {panel === "review" && (
-                    <>
-                      <h4>批注笔</h4>
-                      {[
-                        ["#bf3737", "红笔订正"],
-                        ["#217350", "绿笔点评"],
-                        ["#284f96", "蓝笔示范"],
-                      ].map(([color, label]) => (
-                        <Btn
-                          key={color}
-                          i={Pencil}
-                          label={label}
-                          style={{ color }}
-                          onClick={() => ink(color)}
-                        />
-                      ))}
-                      <Btn
-                        i={Type}
-                        label="文字评语"
-                        onClick={() => ink("#bf3737", "text")}
-                      />
-                      <Btn
-                        i={Image}
-                        label="插入作业图片"
-                        onClick={() => {
-                          tool(api, "image");
-                          if (compact) close();
-                        }}
-                      />
-                      <p>
-                        直接在当前白板批注，完成后可从文档面板导出图片。此模式不包含收作业和自动评分。
-                      </p>
                     </>
                   )}
                   {panel === "settings" && (
@@ -1005,7 +920,7 @@ export default function Studio({
                         label="重置当前模式布局"
                         onClick={() => {
                           setLayouts({ ...layouts, [mode]: {} });
-                          setPins(presets[mode][2].split(" "));
+                          setPins(defaultTools.split(" "));
                           setRail(true);
                         }}
                       />

@@ -56,19 +56,9 @@ async function run(b) {
     await p.mouse.up();
     await wait(1);
     await p.evaluate(() => __mathBoard.setActiveTool({ type: "selection" }));
-    await p.btn("数学研究");
-    await p.locator(".mb-pane textarea").fill("f(x)=x^2-4");
-    await p.btn("课堂教学");
-    await p.btn("作业批改");
-    await p.btn("红笔订正");
-    await p.waitForTimeout(250);
-    console.log(
-      "review",
-      await p.evaluate(() => __mathBoard.getAppState().currentItemStrokeColor),
-    );
+    assert.equal(await p.getByText(/数学研究|课堂教学|作业批改/).count(), 0);
     assert.equal((await scene()).length, 1);
-    await p.keyboard.press("v");
-    await p.btn("数学研究");
+    await p.btn("公式");
     await p.locator(".mb-pane textarea").fill("f(x)=x^2-4");
     const insert = () =>
       p.locator(".mb-pane").getByText("插入", { exact: true }).last().click();
