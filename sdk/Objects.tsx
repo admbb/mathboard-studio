@@ -1,3 +1,4 @@
+import { createCustomCoverFromFile, createCustomCoverFromDataUrl, loadCoverFromAsset, refreshVideoCover } from "./video/thumbnailProvider";
 import LayoutPanel from "../layout/Panel";
 import Video from "./Video";
 import { stamp } from "./capture";
@@ -34,7 +35,6 @@ import {
   parseVideoInput,
   providerLabel,
   resolveVideoSource,
-  fetchVideoCoverDataUrl,
 } from "./video/providers";
 import { pauseAll } from "./video/playbackManager";
 import { validateVideoUrl } from "./video/security";
@@ -354,9 +354,16 @@ export default function Objects({
     [query, Q] = useState(""),
     [category, setCategory] = useState("全部"),
     [cachedCount, setCachedCount] = useState(0),
-    [editing, J] = useState(false);
+    [editing, J] = useState(false),
+    [editWidth, setEditWidth] = useState(560),
+    [editHeight, setEditHeight] = useState(315),
+    [keepRatio, setKeepRatio] = useState(true);
   const snap = useRef(null);
-  const coverRequests = useRef(new Set<string>());
+  const resolveTimer = useRef<ReturnType<typeof setTimeout>>();
+  const resolveSeqRef = useRef(0);
+  function closeDialog() { ++resolveSeqRef.current; clearTimeout(resolveTimer.current); setResolving(false); D(false); }
+  useEffect(() => () => { ++resolveSeqRef.current; clearTimeout(resolveTimer.current); }, []);
+  const coverClickTimer = useRef<ReturnType<typeof setTimeout>>();
   const box = useRef<HTMLDivElement>(null),
     bar = useRef<HTMLDivElement>(null);
   const d = dataOf(item);
@@ -398,7 +405,9 @@ export default function Objects({
     return api.onChange?.(check);
   }, [api]);
   useLayoutEffect(() => {
+    clearTimeout(coverClickTimer.current);
     reset();
+    return () => clearTimeout(coverClickTimer.current);
   }, [item?.id, d?.url, d?.asset, d?.type]);
   useEffect(() => {
     if (mode === "object") return;
@@ -529,30 +538,50 @@ export default function Objects({
       JSON.stringify(dataOf(e).state) === JSON.stringify(fields.state)
     )
       return;
-    if (fields.ink || fields.cover) write(api, next, {}, e);
+    if (fields.ink || fields.cover || fields.video) write(api, next, {}, e);
     else patch({ customData: { ...e.customData, mathObject: next } });
   }
   useEffect(() => {
-    const url = d?.video?.thumbnailUrl;
-    if (!item || item.locked || d?.type !== "video" || d.hasCover || !url) return;
-    const requestKey = item.id + "|" + url;
-    if (coverRequests.current.has(requestKey)) return;
-    coverRequests.current.add(requestKey);
     let cancelled = false;
-    fetchVideoCoverDataUrl(url).then((cover) => {
-      if (cancelled || !cover) return;
-      const latest = api.getSceneElements().find((e) => e.id === item.id);
-      const latestData = latest && dataOf(latest);
-      if (latestData && !latestData.hasCover && latestData.video?.thumbnailUrl === url) save({ cover });
-    });
-    return () => { cancelled = true; };
-  }, [api, item?.id, d?.type, d?.hasCover, d?.video?.thumbnailUrl]);
+    const requests = new Set<string>();
+    const scan = () => {
+      for (const element of api.getSceneElements()) {
+        const value = dataOf(element); const spec = value?.video; const id = spec?.coverAssetId;
+        if (element.isDeleted || value?.type !== "video" || !id || spec.coverDataUrl) continue;
+        const requestKey = element.id + "|" + id;
+        if (requests.has(requestKey)) continue;
+        requests.add(requestKey);
+        loadCoverFromAsset(id).then(cover => {
+          if (cancelled || !cover) return;
+          const current = api.getSceneElements().find(e => e.id === element.id && !e.isDeleted);
+          const latest = current && dataOf(current);
+          if (!latest?.video || latest.video.coverAssetId !== id || latest.video.coverDataUrl) return;
+          write(api, { ...latest, cover, video: { ...latest.video, coverDataUrl: cover } }, {}, current);
+        }).catch(() => {});
+      }
+    };
+    scan(); const off = api.onChange?.(scan);
+    return () => { cancelled = true; off?.(); };
+  }, [api, notebook?.page?.id]);
+  function chooseCover(onResult: (cover: Awaited<ReturnType<typeof createCustomCoverFromFile>>) => void) {
+    const input = document.createElement("input"); input.type = "file"; input.accept = "image/jpeg,image/png,image/webp";
+    input.onchange = async () => { const file = input.files?.[0]; if (!file) return; try { onResult(await createCustomCoverFromFile(file)); } catch (e: any) { E(e?.message || "封面读取失败"); } };
+    input.click();
+  }
+  async function refreshDraftCover() {
+    if (!draft.video) return; const seq = ++resolveSeqRef.current; setResolving(true);
+    const result = await refreshVideoCover(draft.video);
+    if (seq !== resolveSeqRef.current) return;
+    setResolving(false); if (result.coverDataUrl) F({ ...draft, cover: result.coverDataUrl, video: { ...draft.video, ...result } }); else E("封面获取失败，可继续插入或上传自定义封面");
+  }
   function open(edit = false) {
+    ++resolveSeqRef.current; clearTimeout(resolveTimer.current); setResolving(false);
     reset();
     E("");
     setResolveHint("");
     setFallbackUrl("");
     J(edit);
+    if (edit && item) { setEditWidth(Math.round(item.width)); setEditHeight(Math.round(item.height)); setKeepRatio(true); }
     Q("");
     setCategory("全部");
     F(
@@ -564,21 +593,26 @@ export default function Objects({
             bridge: d.bridge,
             asset: d.asset,
             category: d.category || "",
-            ...(d.video ? { video: d.video } : {}),
+            ...(d.video ? { video: d.video, cover: d.video.coverDataUrl } : {}),
           }
         : empty,
     );
     D(true);
   }
   async function resolveDraft(inputText: string, baseDraft: Resource) {
+    clearTimeout(resolveTimer.current);
+    const seq = ++resolveSeqRef.current;
     setResolving(true);
     setFallbackUrl("");
     setResolveHint("");
     try {
       const res = await resolveVideoSource(inputText);
+      if (seq !== resolveSeqRef.current) return null;
       if (!res.ok || !res.meta) {
-        if (res.meta?.canonicalUrl) setFallbackUrl(res.meta.canonicalUrl);
-        throw Error(res.error || "无法解析该视频链接");
+        const original = res.meta?.originalUrl || res.meta?.canonicalUrl || res.originalUrl || parseVideoInput(inputText)?.rawUrl || "";
+        try { if (original) setFallbackUrl(validateVideoUrl(original)); } catch {}
+        if (res.meta) F({ ...baseDraft, url: res.meta.originalUrl || res.meta.canonicalUrl || baseDraft.url, type: "video", video: res.meta });
+        throw Error([res.errorCode, res.error, res.userAction].filter(Boolean).join(" · ") || "无法解析该视频链接");
       }
       const next: Resource = {
         ...baseDraft,
@@ -587,8 +621,9 @@ export default function Objects({
         title: baseDraft.title.trim() || res.meta.title || "",
         bridge: false,
         video: res.meta,
-        cover: res.coverDataUrl || (res.meta.thumbnailUrl ? await fetchVideoCoverDataUrl(res.meta.thumbnailUrl) : undefined),
+        cover: res.meta.coverDataUrl || res.coverDataUrl,
       };
+      if (seq !== resolveSeqRef.current) return null;
       F(next);
       setResolveHint(
         "已识别 " +
@@ -596,13 +631,16 @@ export default function Objects({
           (res.meta.aspectRatio && res.meta.aspectRatio < 0.9 ? " · 竖屏比例" : "") +
           (res.meta.title ? " · " + res.meta.title.slice(0, 28) : ""),
       );
-      E("");
+      if (res.error) {
+        setFallbackUrl(res.meta.canonicalUrl || res.meta.originalUrl || "");
+        E(res.error);
+      } else E("");
       return next;
     } catch (err: any) {
-      E(err?.message || "解析失败");
+      if (seq === resolveSeqRef.current) E(err?.message || "解析失败");
       return null;
     } finally {
-      setResolving(false);
+      if (seq === resolveSeqRef.current) setResolving(false);
     }
   }
   useEffect(() => {
@@ -675,7 +713,7 @@ export default function Objects({
         return;
       }
       const { cx, cy } = geometry(api, surface?.current);
-      const ratio =
+      const ratio = r.video?.coverAspectMode === "1:1" ? 1 : r.video?.coverAspectMode === "9:16" ? 9/16 : r.video?.coverAspectMode === "16:9" ? 16/9 :
         r.type === "video" &&
         Number.isFinite(r.video?.aspectRatio) &&
         r.video!.aspectRatio! > 0
@@ -691,6 +729,8 @@ export default function Objects({
         }
       }
       if (editing && !d) throw Error("请重新选择对象");
+      if (editing && item.locked) throw Error("请先解锁对象后再更新");
+      if (editing && (!Number.isFinite(editWidth) || !Number.isFinite(editHeight) || editWidth < 24 || editHeight < 24 || editWidth > 5000 || editHeight > 5000)) throw Error("宽度和高度须在 24 到 5000 之间");
       if (paper) select("rect");
       else api.setActiveTool({ type: "selection" });
       write(
@@ -708,7 +748,8 @@ export default function Objects({
           : { width, height, x: cx - width / 2, y: cy - height / 2 },
         editing ? item : null,
       );
-      D(false);
+      if (editing) { const latest = api.getSceneElements().find(e => e.id === item.id); if (latest) tx(api, new Map([[latest.id, modify(latest, { width: editWidth, height: editHeight })]]), [], [latest]); }
+      closeDialog();
     } catch (e) {
       E(e.message);
     }
@@ -738,7 +779,7 @@ export default function Objects({
             api={api}
             notebook={notebook}
             hideMenu={() => {
-              D(false);
+              closeDialog();
               reset();
             }}
           />
@@ -839,9 +880,18 @@ export default function Objects({
             <>
               <div
                 ref={box}
-                className={"mo-box" + (full ? " mo-full" : "")}
-                hidden={!active}
+                className={"mo-box" + (full ? " mo-full" : "") + (!active ? " mo-cover-idle" : "")}
+                hidden={!active && d.type !== "video"}
               >
+                {!active && d.type === "video" && <button className="mo-cover-play" aria-label="播放视频，双击编辑属性" onClick={e => {
+                  clearTimeout(coverClickTimer.current);
+                  if (e.detail > 1) { open(true); return; }
+                  coverClickTimer.current = setTimeout(() => {
+                    if (d.video?.playbackType === "external") {
+                      try { const opened = window.open(validateVideoUrl(d.video.canonicalUrl || d.video.resolvedUrl || d.video.originalUrl || d.url), "_blank", "noopener,noreferrer"); if (!opened) run("interactive"); } catch { run("interactive"); }
+                    } else run("interactive");
+                  }, 320);
+                }}><span aria-hidden="true">▶</span></button>}
                 {active && (
                   <Runtime
                     snap={snap}
@@ -925,6 +975,12 @@ export default function Objects({
                     {full ? "退出" : "全屏"}
                   </button>
                 )}
+                {d.type === "video" && <>
+                  <button onClick={() => mode === "object" ? run("interactive") : reset()}>{mode === "object" ? "播放" : "封面"}</button>
+                  {!item.locked && <button onClick={() => open(true)}>编辑属性</button>}
+                  {!item.locked && <button onClick={() => chooseCover(cover => save({ cover: cover.coverDataUrl, video: { ...d.video, ...cover } }))}>更换封面</button>}
+                  {!item.locked && d.video && <button onClick={async () => { const cover = await refreshVideoCover(d.video!); if (cover.coverDataUrl) save({ cover: cover.coverDataUrl, video: { ...d.video, ...cover } }); }}>重新获取封面</button>}
+                </>}
                 <button onClick={() => B(!more)} aria-expanded={more}>
                   更多
                 </button>
@@ -950,8 +1006,8 @@ export default function Objects({
                           onClick={async () => {
                             try {
                               if (!snap.current) throw Error();
-                              const cover = await snap.current();
-                              save({ cover });
+                              const dataUrl = await snap.current();
+                              if (d.type === "video" && d.video) { const cover = await createCustomCoverFromDataUrl(dataUrl, "frame_capture"); save({ cover: cover.coverDataUrl, video: { ...d.video, ...cover } }); } else save({ cover: dataUrl });
                               B(false);
                             } catch {
                               alert(
@@ -1011,7 +1067,7 @@ export default function Objects({
                         onClick={() => {
                           try {
                             window.open(
-                              validate(d.url),
+                              validateVideoUrl(d.url),
                               "_blank",
                               "noopener,noreferrer",
                             );
@@ -1186,7 +1242,7 @@ export default function Objects({
               className="mo-screen"
               onKeyDown={(e) => {
                 e.stopPropagation();
-                if (e.key === "Escape") D(false);
+                if (e.key === "Escape") closeDialog();
               }}
             >
               <section
@@ -1203,8 +1259,15 @@ export default function Objects({
                     批量图片与排版
                   </button>
                   <strong>{editing ? "编辑交互对象" : "插入交互对象"}</strong>
-                  <button onClick={() => D(false)}>关闭</button>
+                  <button onClick={closeDialog}>关闭</button>
                 </div>
+                {editing && d?.type === "video" && <div className="mo-property-size">
+                  <label>宽度 <input type="number" aria-label="卡片宽度" min="24" max="5000" value={editWidth} disabled={item?.locked} onChange={e => { const n = Number(e.target.value); setEditWidth(n); if (keepRatio && editWidth > 0) setEditHeight(Math.round(editHeight * n / editWidth)); }} /></label>
+                  <label>高度 <input type="number" aria-label="卡片高度" min="24" max="5000" value={editHeight} disabled={item?.locked} onChange={e => { const n = Number(e.target.value); setEditHeight(n); if (keepRatio && editHeight > 0) setEditWidth(Math.round(editWidth * n / editHeight)); }} /></label>
+                  <label><input type="checkbox" checked={keepRatio} onChange={e => setKeepRatio(e.target.checked)} />保持比例</label>
+                  <button type="button" onClick={() => { const latest = api.getSceneElements().find(e => e.id === item.id); if (latest) tx(api, new Map([[latest.id, modify(latest, { locked: !latest.locked })]]), [], [latest]); }}>{item?.locked ? "解锁对象" : "锁定对象"}</button>
+                  <button type="button" disabled={item?.locked} onClick={() => { const latest = api.getSceneElements().find(e => e.id === item.id); if (latest) tx(api, new Map([[latest.id, modify(latest, { isDeleted: true })]]), [], []); closeDialog(); }}>删除对象</button>
+                </div>}
                 <input
                   aria-label="资源链接"
                   autoFocus
@@ -1214,6 +1277,11 @@ export default function Objects({
                     const v = e.target.value;
                     setResolveHint("");
                     setFallbackUrl("");
+                    const next = { ...draft, url: v, asset: undefined, video: undefined, cover: undefined, type: detect(v), bridge: false };
+                    ++resolveSeqRef.current;
+                    clearTimeout(resolveTimer.current);
+                    setResolving(false);
+                    if (parseVideoInput(v)) resolveTimer.current = setTimeout(() => resolveDraft(v, next), 700);
                     F({
                       ...draft,
                       url: v,
@@ -1235,14 +1303,25 @@ export default function Objects({
                     <button
                       type="button"
                       disabled={resolving}
-                      onClick={() => resolveDraft(draft.url, draft)}
+                      onClick={() => resolveDraft(draft.video?.originalUrl || draft.url, draft)}
                     >
-                      {resolving ? "解析中…" : "解析信息"}
+                      {resolving ? "解析中…" : draft.video ? "重新解析" : "解析信息"}
                     </button>
                   </div>
                 )}
-                {resolveHint && <small>{resolveHint}</small>}
-                {(draft.cover || draft.video?.thumbnailUrl) && <img alt="视频封面预览" src={draft.cover || draft.video?.thumbnailUrl} style={{ width: 120, maxHeight: 90, objectFit: "cover", borderRadius: 6 }} />}
+                {resolveHint && <small className="mo-resolve-hint">{resolveHint}</small>}
+                {resolving && <div className="mo-resolve-progress" role="status">正在展开短链接并获取视频信息…</div>}
+                {draft.video && <div className="mo-video-preview">
+                  {(draft.cover || draft.video.coverUrl || draft.video.thumbnailUrl) && <img alt="视频封面预览" src={draft.cover || draft.video.coverUrl || draft.video.thumbnailUrl} />}
+                  <div className="mo-video-details"><strong>{draft.video.title || draft.title || "视频"}</strong><span>{providerLabel(draft.video.provider)} · {draft.video.resolveStatus === "restricted" ? "受限" : draft.video.playbackType === "external" ? "封面外链卡片" : "可内嵌播放"}</span>{draft.video.author && <span>作者：{draft.video.author}</span>}{draft.video.duration != null && <span>时长：{draft.video.duration} 秒</span>}<small>最终地址：{draft.video.canonicalUrl || draft.video.resolvedUrl || draft.video.originalUrl}</small><button type="button" onClick={() => { try { window.open(validateVideoUrl(draft.video?.canonicalUrl || draft.video?.resolvedUrl || draft.video?.originalUrl || draft.url), "_blank", "noopener,noreferrer"); } catch {} }}>打开原视频</button></div>
+                </div>}
+                {draft.video && <div className="mo-cover-controls">
+                  <label>封面比例 <select aria-label="封面比例" value={draft.video.coverAspectMode || "auto"} onChange={e => F({ ...draft, video: { ...draft.video!, coverAspectMode: e.target.value as any } })}><option value="auto">自动</option><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="1:1">1:1</option></select></label>
+                  <label>显示模式 <select aria-label="封面显示模式" value={draft.video.coverDisplayMode || "full"} onChange={e => F({ ...draft, video: { ...draft.video!, coverDisplayMode: e.target.value as any } })}><option value="full">完整标题</option><option value="minimal">极简封面</option><option value="custom">自定义</option></select></label>
+                  <label><input type="checkbox" checked={!!draft.video.hideTitle} onChange={e => F({ ...draft, video: { ...draft.video!, hideTitle: e.target.checked } })} />隐藏标题</label>
+                  <button type="button" onClick={refreshDraftCover} disabled={resolving}>重新获取封面</button>
+                  <button type="button" onClick={() => chooseCover(cover => F({ ...draft, cover: cover.coverDataUrl, video: { ...draft.video!, ...cover } }))}>上传自定义封面</button>
+                </div>}
                 <div className="mo-local">
                   <label>
                     本机文件
@@ -1268,7 +1347,7 @@ export default function Objects({
                   {paper ? (
                     <button
                       onClick={() => {
-                        D(false);
+                        closeDialog();
                         document
                           .querySelector<HTMLButtonElement>(
                             '.top [aria-label="导入 PDF"]',
@@ -1281,7 +1360,7 @@ export default function Objects({
                   ) : (
                     <button
                       onClick={() => {
-                        D(false);
+                        closeDialog();
                         document
                           .querySelector<HTMLButtonElement>(".gg-entry")
                           ?.click();
@@ -1341,8 +1420,10 @@ export default function Objects({
                   选中后点击交互才会联网。网站可能限制嵌入，链接会随文档保存与共享。
                 </small>
                 {error && (
-                  <div role="alert">
+                  <div role="alert" className="mo-resolve-error">
                     <p>{error}</p>
+                    <button type="button" onClick={() => navigator.clipboard?.writeText(`${error}\n原始链接：${fallbackUrl}`)}>复制错误信息</button>
+                    {fallbackUrl && <button type="button" onClick={() => insert({ ...draft, type: "video", url: fallbackUrl, video: { ...(draft.video || { provider: parseVideoInput(fallbackUrl)?.provider || "douyin", originalUrl: fallbackUrl, canonicalUrl: fallbackUrl }), playbackType: "external", resolveStatus: draft.video?.resolveStatus === "restricted" ? "restricted" : "failed" } })}>使用原始链接插入</button>}
                     {fallbackUrl && (
                       <button
                         type="button"
@@ -1417,7 +1498,7 @@ export default function Objects({
                           [],
                           [e],
                         );
-                        D(false);
+                        closeDialog();
                       }}
                     >
                       解锁 · {dataOf(e).title}
@@ -1499,7 +1580,7 @@ export default function Objects({
                             x: Math.max(0, cx - w / 2),
                             y: Math.max(0, cy - h / 2),
                           });
-                          D(false);
+                          closeDialog();
                         } catch (err) {
                           E(err.message || "导入交互对象包失败");
                         } finally {

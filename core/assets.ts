@@ -168,6 +168,9 @@ function collectAssetIdsFromValue(val: any, out: Set<string>): void {
   if (typeof val.source === "string" && /^[0-9a-f]{64}$/.test(val.source)) {
     out.add(val.source);
   }
+  if (typeof val.coverAssetId === "string" && /^[0-9a-f]{64}$/.test(val.coverAssetId)) {
+    out.add(val.coverAssetId);
+  }
   if (typeof val.assetId === "string" && /^[0-9a-f]{64}$/.test(val.assetId)) {
     out.add(val.assetId);
   }

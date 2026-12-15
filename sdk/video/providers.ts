@@ -1,3 +1,4 @@
+import { fetchAndCacheCover } from "./thumbnailProvider";
 import type { ObjectData } from "../core";
 import type {
   ParsedVideoInput,
@@ -12,7 +13,24 @@ import {
   validateVideoUrl,
 } from "./security";
 
+type PlatformConfig = { id: VideoProviderId; hosts?: readonly string[]; extension?: RegExp; rules: readonly { host?: RegExp; path?: RegExp; type: import("./types").VideoUrlType }[] };
+export const PLATFORM_CONFIGS: readonly PlatformConfig[] = [
+  { id: "hls", extension: /\.m3u8?$/i, rules: [{ type: "VIDEO_URL" }] },
+  { id: "webm", extension: /\.webm$/i, rules: [{ type: "VIDEO_URL" }] },
+  { id: "mp4", extension: /\.(mp4|m4v|mov|ogv)$/i, rules: [{ type: "VIDEO_URL" }] },
+  { id: "douyin", hosts: ["douyin.com", "iesdouyin.com"], rules: [{ host: /^(v\.douyin\.com|(?:www\.)?iesdouyin\.com)$/i, type: "SHORT_URL" }, { path: /\/note\//i, type: "NOTE_URL" }, { path: /\/live(?:\/|$)/i, type: "LIVE_URL" }, { host: /^open\.douyin\.com$/i, type: "EMBED_URL" }, { path: /\/(?:video|share\/video)\//i, type: "VIDEO_URL" }] },
+  { id: "bilibili", hosts: ["bilibili.com", "b23.tv"], rules: [{ host: /^b23\.tv$/i, type: "SHORT_URL" }, { host: /^player\.bilibili\.com$/i, type: "EMBED_URL" }, { host: /^live\.bilibili\.com$/i, type: "LIVE_URL" }, { path: /\/(?:video\/)?(?:BV[\w]+|av\d+)/i, type: "VIDEO_URL" }] },
+  { id: "kuaishou", hosts: ["kuaishou.com"], rules: [{ host: /^(?:v|c)\.kuaishou\.com$/i, type: "SHORT_URL" }, { path: /\/live(?:\/|$)/i, type: "LIVE_URL" }, { path: /\/(?:short-video|photo|f|video)\//i, type: "VIDEO_URL" }] },
+  { id: "xiaohongshu", hosts: ["xiaohongshu.com", "xhslink.com"], rules: [{ host: /^(?:[^.]+\.)?xhslink\.com$/i, type: "SHORT_URL" }, { path: /\/live(?:\/|$)/i, type: "LIVE_URL" }, { path: /\/(?:explore|discovery\/item|note)\//i, type: "NOTE_URL" }] },
+  { id: "youtube", hosts: ["youtube.com", "youtube-nocookie.com", "youtu.be"], rules: [{ path: /^\/embed\//i, type: "EMBED_URL" }, { path: /^\/live\//i, type: "LIVE_URL" }, { path: /./, type: "VIDEO_URL" }] },
+  { id: "tiktok", hosts: ["tiktok.com"], rules: [{ host: /^(?:vm|vt|m)\.tiktok\.com$/i, type: "SHORT_URL" }, { path: /^\/(?:embed|player)\//i, type: "EMBED_URL" }, { path: /\/live(?:\/|$)/i, type: "LIVE_URL" }, { path: /\/video\//i, type: "VIDEO_URL" }] },
+  { id: "vimeo", hosts: ["vimeo.com"], rules: [{ host: /^player\.vimeo\.com$/i, type: "EMBED_URL" }, { path: /\/\d+/, type: "VIDEO_URL" }] },
+  { id: "wechat_channels", hosts: ["weixin.qq.com"], rules: [{ path: /\/live(?:\/|$)/i, type: "LIVE_URL" }, { path: /\/(?:s|channel|video)\//i, type: "VIDEO_URL" }] },
+];
+function platformFor(u: URL) { const host = u.hostname.toLowerCase(); return PLATFORM_CONFIGS.find(c => c.extension?.test(u.pathname) || c.hosts?.some(h => host === h || host.endsWith("." + h))); }
+function urlTypeFor(u: URL, config: PlatformConfig) { return config.rules.find(r => (!r.host || r.host.test(u.hostname)) && (!r.path || r.path.test(u.pathname)))?.type || "UNKNOWN_URL"; }
 const PROVIDER_LABELS: Record<VideoProviderId, string> = {
+  kuaishou: "快手", xiaohongshu: "小红书", wechat_channels: "微信视频号",
   douyin: "抖音",
   bilibili: "哔哩哔哩",
   youtube: "YouTube",
@@ -43,6 +61,16 @@ function parseStartSeconds(raw: string | null): number {
 }
 
 export function parseVideoInput(raw: string): ParsedVideoInput | null {
+  const extracted = extractUrlFromShareText(raw);
+  let url: URL;
+  try { url = new URL(extracted.url); } catch { return null; }
+  const config = platformFor(url);
+  if (!config) return null;
+  const parsed: ParsedVideoInput = parseKnownVideoInput(raw) || { provider: config.id, canonicalUrl: url.href, rawUrl: url.href, hintTitle: extracted.hintTitle };
+  const urlType = urlTypeFor(url, config);
+  return { ...parsed, originalUrl: url.href, urls: extracted.urls, urlType, isShortUrl: parsed.isShortUrl || urlType === "SHORT_URL" };
+}
+function parseKnownVideoInput(raw: string): ParsedVideoInput | null {
   const { url, hintTitle } = extractUrlFromShareText(raw);
   if (!url) return null;
   let u: URL;
@@ -82,7 +110,7 @@ export function parseVideoInput(raw: string): ParsedVideoInput | null {
   }
 
   // Douyin
-  if (/(^|\.)(douyin|iesdouyin)\.com$/.test(host)) {
+  if (platformFor(u)?.id === "douyin") {
     const idMatch =
       /\/(?:video|note)\/(\d{10,24})/.exec(u.pathname) ||
       /\/share\/video\/(\d{10,24})/.exec(u.pathname);
@@ -102,7 +130,7 @@ export function parseVideoInput(raw: string): ParsedVideoInput | null {
   }
 
   // Bilibili
-  if (host === "b23.tv") {
+  if (platformFor(u)?.id === "bilibili" && host === "b23.tv") {
     return {
       provider: "bilibili",
       canonicalUrl: u.href,
@@ -111,7 +139,7 @@ export function parseVideoInput(raw: string): ParsedVideoInput | null {
       isShortUrl: true,
     };
   }
-  if (/(^|\.)bilibili\.com$/.test(host)) {
+  if (platformFor(u)?.id === "bilibili") {
     const bvid =
       /\/(BV[0-9A-Za-z]{10})\b/.exec(u.pathname)?.[1] ||
       u.searchParams.get("bvid") ||
@@ -140,7 +168,7 @@ export function parseVideoInput(raw: string): ParsedVideoInput | null {
   }
 
   // YouTube
-  if (host === "youtu.be" || /(^|\.)(youtube\.com|youtube-nocookie\.com)$/.test(host)) {
+  if (platformFor(u)?.id === "youtube") {
     let videoId = "";
     let isPortraitHint = false;
     if (host === "youtu.be") {
@@ -175,7 +203,7 @@ export function parseVideoInput(raw: string): ParsedVideoInput | null {
   }
 
   // TikTok
-  if (/(^|\.)tiktok\.com$/.test(host)) {
+  if (platformFor(u)?.id === "tiktok") {
     const m =
       /\/@[^/]+\/video\/(\d{10,24})/.exec(u.pathname) ||
       /\/(?:v|embed\/v2|player\/v1)\/(\d{10,24})/.exec(u.pathname);
@@ -196,7 +224,7 @@ export function parseVideoInput(raw: string): ParsedVideoInput | null {
   }
 
   // Vimeo
-  if (/(^|\.)vimeo\.com$/.test(host)) {
+  if (platformFor(u)?.id === "vimeo") {
     const m =
       /\/(?:video\/|channels\/[^/]+\/|groups\/[^/]+\/videos\/)?(\d{4,15})(?:\/([0-9a-f]{6,32}))?/.exec(
         u.pathname,
@@ -240,6 +268,7 @@ export function capabilitiesFor(
     }
   }
 
+  if (["kuaishou", "xiaohongshu", "wechat_channels"].includes(provider) || (typeof target === "object" && target?.video?.playbackType === "external")) return { canPlayInline: false, canCapture: false, canReadProgress: false, canSeek: false, canControlPlayback: false, canFullscreen: false, canTimelineAnnotate: true };
   if (["local", "mp4", "webm", "hls"].includes(provider)) {
     return {
       canPlayInline: true,
@@ -389,91 +418,35 @@ function buildFallbackMeta(parsed: ParsedVideoInput): VideoMeta {
   };
 }
 
-export async function resolveVideoSource(raw: string): Promise<VideoResolveResult> {
+export async function resolveVideoSource(raw: string, preferredPlatform = "auto"): Promise<VideoResolveResult> {
   const parsed = parseVideoInput(raw);
-  if (!parsed) {
-    throw Error("未能识别为支持的视频平台或直链格式（支持抖音/B站/YouTube/TikTok/Vimeo/MP4/WebM/HLS）");
-  }
-  validateVideoUrl(parsed.canonicalUrl);
-
-  if (["mp4", "webm", "hls"].includes(parsed.provider)) {
-    return { ok: true, meta: buildFallbackMeta(parsed) };
-  }
-
+  if (!parsed) return { ok: false, success: false, errorCode: "INVALID_URL", error: "无法识别有效的视频链接" };
+  validateVideoUrl(parsed.rawUrl);
+  const fallback: VideoMeta = { ...buildFallbackMeta(parsed), originalUrl: parsed.rawUrl, platform: parsed.provider, urlType: parsed.urlType || (parsed.isShortUrl ? "SHORT_URL" : "VIDEO_URL") };
+  if (["mp4", "webm", "hls"].includes(parsed.provider)) return { ok: true, success: true, meta: { ...fallback, playbackType: "direct", resolveStatus: "resolved" } };
   try {
-    const res = await fetch("/api/video/resolve", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ input: raw }),
-    });
-    if (res.status === 200) {
-      const json = (await res.json()) as VideoResolveResult;
-      if (json.ok && json.meta) {
-        if (json.meta.embedUrl) {
-          json.meta.embedUrl = validateEmbedUrl(json.meta.provider, json.meta.embedUrl);
-        }
-        return json;
-      }
-      return json;
+    const res = await fetch("/api/video/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ input: raw, preferredPlatform }) });
+    const j: any = await res.json();
+    const success = j.success ?? j.ok;
+    const provider = j.platform && j.platform !== "unknown" ? j.platform : j.meta?.provider || parsed.provider;
+    const md = j.metadata || {};
+    const legacyMeta = Object.fromEntries(Object.entries(j.meta || {}).filter(([, value]) => value !== null));
+    const meta: VideoMeta = { ...fallback, ...legacyMeta, provider, platform: provider, originalUrl: j.originalUrl || parsed.rawUrl, resolvedUrl: j.resolvedUrl || undefined, canonicalUrl: j.canonicalUrl || j.meta?.canonicalUrl || fallback.canonicalUrl, videoId: j.videoId || j.meta?.videoId || fallback.videoId, title: md.title || j.meta?.title || fallback.title, coverUrl: md.coverUrl || j.meta?.coverUrl || j.meta?.thumbnailUrl, thumbnailUrl: md.coverUrl || j.meta?.thumbnailUrl, author: md.author || undefined, authorAvatar: md.authorAvatar || undefined, publishedAt: md.publishedAt || undefined, duration: md.duration ?? j.meta?.duration ?? undefined, embedUrl: j.playback?.embedUrl || j.meta?.embedUrl || undefined, playbackType: j.playback?.type || (j.meta?.embedUrl ? "iframe" : "external"), resolveStatus: j.status || (success ? "resolved" : "failed"), resolvedAt: j.resolvedAt ?? undefined, urlType: j.urlType || fallback.urlType, errorCode: j.errorCode || undefined };
+    for (const key of Object.keys(meta)) {
+      if ((meta as any)[key] === null) (meta as any)[key] = undefined;
     }
-    if (res.status === 400 || res.status === 413 || res.status === 415) {
-      const json = (await res.json().catch(() => ({}))) as VideoResolveResult;
-      return { ok: false, error: json.error || "链接解析失败" };
+    if (meta.embedUrl) meta.embedUrl = validateEmbedUrl(provider, meta.embedUrl);
+    if (success) {
+      const cover = await fetchAndCacheCover({ originalCoverUrl: j.thumbnail?.originalCoverUrl || meta.coverUrl || meta.thumbnailUrl, serverThumbnail: j.thumbnail || (j.coverDataUrl ? { dataUrl: j.coverDataUrl } : undefined), coverSource: j.thumbnail?.source });
+      Object.assign(meta, Object.fromEntries(Object.entries(cover).filter(([, value]) => value !== null)));
+      if (meta.coverWidth && meta.coverHeight) meta.aspectRatio = meta.coverWidth / meta.coverHeight;
+      return { ...j, ok: true, success: true, meta, coverDataUrl: cover.coverDataUrl || j.coverDataUrl };
     }
-  } catch {}
-
-  if (parsed.isShortUrl) {
-    return {
-      ok: false,
-      error: "当前服务不支持短链接解析，请粘贴完整视频页面链接",
-      meta: {
-        provider: parsed.provider,
-        canonicalUrl: parsed.canonicalUrl,
-        title: parsed.hintTitle || providerLabel(parsed.provider) + " 短链接",
-      },
-    };
+    return { ...j, ok: false, success: false, errorCode: j.errorCode || "METADATA_UNAVAILABLE", error: j.error || "视频信息获取失败", originalUrl: meta.originalUrl, userAction: "请在浏览器打开原链接后重试，或使用原始链接插入", meta: { ...meta, playbackType: "external" } };
+  } catch {
+    if (!parsed.isShortUrl && fallback.embedUrl) return { ok: true, success: true, meta: { ...fallback, playbackType: "iframe", resolveStatus: "partial" } };
+    return { ok: false, success: false, errorCode: "NETWORK_TIMEOUT", error: "无法连接视频解析服务或解析响应无效", originalUrl: parsed.rawUrl, userAction: "请检查服务连接，或在浏览器打开原链接后重试", meta: { ...fallback, playbackType: "external", resolveStatus: "failed", errorCode: "NETWORK_TIMEOUT" } };
   }
-
-  if (parsed.provider === "douyin") {
-    return {
-      ok: false,
-      error: "无法连接服务端抖音官方接口（get_iframe_by_video），可先外部打开观看",
-      meta: {
-        provider: "douyin",
-        videoId: parsed.videoId,
-        canonicalUrl: parsed.canonicalUrl,
-        title: parsed.hintTitle || "抖音视频 " + (parsed.videoId || ""),
-        width: 720,
-        height: 1280,
-        aspectRatio: 9 / 16,
-      },
-    };
-  }
-
-  const meta = buildFallbackMeta(parsed);
-  if (parsed.provider === "vimeo" && parsed.canonicalUrl) {
-    try {
-      const o = await fetch(
-        "https://vimeo.com/api/oembed.json?url=" + encodeURIComponent(parsed.canonicalUrl),
-      );
-      if (o.ok) {
-        const j = await o.json();
-        if (j.title) meta.title = String(j.title).slice(0, 96);
-        if (j.width > 0 && j.height > 0) {
-          meta.width = j.width;
-          meta.height = j.height;
-          meta.aspectRatio = j.width / j.height;
-        }
-        if (Number(j.duration) > 0) meta.duration = Number(j.duration);
-        if (/^https:\/\//i.test(String(j.thumbnail_url || ""))) {
-          meta.thumbnailUrl = j.thumbnail_url;
-        }
-      }
-    } catch {}
-  }
-
-  if (meta.embedUrl) validateEmbedUrl(meta.provider, meta.embedUrl);
-  return { ok: true, meta };
 }
 
 export async function fetchVideoCoverDataUrl(thumbnailUrl: string): Promise<string | undefined> {

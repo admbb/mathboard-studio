@@ -24,6 +24,7 @@ export const EMBED_HOST_WHITELIST: Record<string, Set<string>> = {
 };
 
 export const SHORT_LINK_HOSTS = new Set([
+  "v.kuaishou.com", "c.kuaishou.com", "xhslink.com",
   "v.douyin.com",
   "iesdouyin.com",
   "www.iesdouyin.com",
@@ -36,9 +37,10 @@ export const SHORT_LINK_HOSTS = new Set([
 export function extractUrlFromShareText(raw: string): {
   url: string;
   hintTitle: string;
+  urls: string[];
 } {
   const text = String(raw || "").trim();
-  if (!text) return { url: "", hintTitle: "" };
+  if (!text) return { url: "", hintTitle: "", urls: [] };
   const match = /https?:\/\/[^\s<>"'`\u3000-\u303f\uff00-\uffef()[\]{}]+/i.exec(text);
   const url = match
     ? match[0].replace(/[.,;:!?'"\])}>，。！？；：”’】》]+$/g, "")
@@ -57,7 +59,8 @@ export function extractUrlFromShareText(raw: string): {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 96);
-  return { url, hintTitle };
+  const urls = Array.from(text.matchAll(/https?:\/\/[^\s<>"'`\u3000-\u303f\uff00-\uffef()\[\]{}]+/gi), m => m[0].replace(/[.,;:!?'"\])}>，。！？；：”’】》]+$/g, "")).filter(value => { try { const u = new URL(value); return u.hostname.includes(".") && !u.username && !u.password; } catch { return false; } });
+  return { url: urls[0] || "", urls, hintTitle };
 }
 
 export function validateVideoUrl(raw: string, allowBlob = false): string {
@@ -76,7 +79,7 @@ export function validateVideoUrl(raw: string, allowBlob = false): string {
     !["http:", "https:"].includes(u.protocol) ||
     u.username ||
     u.password ||
-    u.origin === location.origin ||
+    (typeof location !== "undefined" && u.origin === location.origin) ||
     (WORKBENCH_HOSTS.has(host) && WORKBENCH_PORTS.has(u.port))
   ) {
     throw Error("不能嵌入工作台自身、含凭据或非网页链接");

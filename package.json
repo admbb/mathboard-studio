@@ -8,6 +8,7 @@
     "start:a4": "node a4/server.cjs",
     "test:layout": "node layout/test.cjs",
     "test:video": "node studio/check/video.cjs && node studio/check/video-cors.cjs",
+    "test:video-v1": "node studio/check/video-resolver-v1.cjs",
     "test:orca": "node studio/check/orca-ai.cjs",
     "test:sdk": "node studio/check/sdk.cjs && node studio/check/sdk.cjs webkit && node studio/check/switch.cjs",
     "test:a4": "node studio/check/a4.cjs && node studio/check/a4.cjs webkit",
@@ -43,3 +44,4 @@
     "prettier": "^3.5.3"
   }
 }
+

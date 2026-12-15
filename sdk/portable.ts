@@ -1,3 +1,4 @@
+import { loadCoverFromAsset } from "./video/thumbnailProvider";
 import { get, set } from "idb-keyval";
 import { createFileEntry, svgToDataUrl } from "../src/core/elementFactory";
 import { card, plugins, Resource, ObjectData, VideoMeta, validate } from "./core";
@@ -13,12 +14,12 @@ export function download(body: string, mime: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
 
-function sanitizeVideoMeta(v: unknown): VideoMeta | undefined {
+export function sanitizeVideoMeta(v: unknown): VideoMeta | undefined {
   if (!v || typeof v !== "object") return undefined;
   const raw = v as Record<string, unknown>;
   const provider = String(raw.provider || "") as VideoProviderId;
   if (
-    !["douyin", "bilibili", "youtube", "tiktok", "vimeo", "mp4", "webm", "hls", "local"].includes(
+    !["kuaishou", "xiaohongshu", "wechat_channels", "douyin", "bilibili", "youtube", "tiktok", "vimeo", "mp4", "webm", "hls", "local"].includes(
       provider,
     )
   ) {
@@ -42,7 +43,25 @@ function sanitizeVideoMeta(v: unknown): VideoMeta | undefined {
   const duration = Number(raw.duration);
   const startSeconds = Number(raw.startSeconds);
   return {
-    provider,
+    provider, platform: provider,
+    ...Object.fromEntries(["coverAssetId", "coverSha256"].flatMap(k => typeof raw[k] === "string" && /^[a-f0-9]{64}$/.test(raw[k] as string) ? [[k, raw[k]]] : [])),
+    ...Object.fromEntries(["coverWidth", "coverHeight"].flatMap(k => Number.isFinite(Number(raw[k])) && Number(raw[k]) > 0 && Number(raw[k]) <= 100000 ? [[k, Number(raw[k])]] : [])),
+    ...Object.fromEntries(["coverFetchedAt", "coverExpiresAt"].flatMap(k => typeof raw[k] === "string" && !isNaN(Date.parse(raw[k] as string)) ? [[k, raw[k]]] : [])),
+    ...(typeof raw.originalCoverUrl === "string" && /^https:\/\//i.test(raw.originalCoverUrl) ? { originalCoverUrl: validateVideoUrl(raw.originalCoverUrl) } : {}),
+    ...(typeof raw.coverDataUrl === "string" && raw.coverDataUrl.length <= 900000 && /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(raw.coverDataUrl) ? { coverDataUrl: raw.coverDataUrl } : {}),
+    ...(["image/jpeg", "image/png", "image/webp"].includes(String(raw.coverMimeType)) ? { coverMimeType: raw.coverMimeType as string } : {}),
+    ...(["cached", "remote_only", "custom", "failed", "none"].includes(String(raw.coverCacheState)) ? { coverCacheState: raw.coverCacheState as VideoMeta["coverCacheState"] } : {}),
+    ...(["oembed", "og:image", "twitter:image", "platform_api", "embed_fallback", "custom_upload", "frame_capture", "none"].includes(String(raw.coverSource)) ? { coverSource: raw.coverSource as VideoMeta["coverSource"] } : {}),
+    ...(["auto", "16:9", "9:16", "1:1"].includes(String(raw.coverAspectMode)) ? { coverAspectMode: raw.coverAspectMode as VideoMeta["coverAspectMode"] } : {}),
+    ...(["full", "minimal", "custom"].includes(String(raw.coverDisplayMode)) ? { coverDisplayMode: raw.coverDisplayMode as VideoMeta["coverDisplayMode"] } : {}),
+    ...(typeof raw.hideTitle === "boolean" ? { hideTitle: raw.hideTitle } : {}),
+    ...Object.fromEntries(["originalUrl", "resolvedUrl", "coverUrl", "authorAvatar"].flatMap(k => { if (typeof raw[k] !== "string" || !raw[k]) return []; try { return [[k, validateVideoUrl(raw[k] as string)]]; } catch { return []; } })),
+    ...Object.fromEntries(["author", "publishedAt"].flatMap(k => typeof raw[k] === "string" ? [[k, (raw[k] as string).slice(0, 256)]] : [])),
+    ...(["iframe", "direct", "external"].includes(String(raw.playbackType)) ? { playbackType: raw.playbackType as VideoMeta["playbackType"] } : {}),
+    ...(["resolved", "partial", "restricted", "failed"].includes(String(raw.resolveStatus)) ? { resolveStatus: raw.resolveStatus as VideoMeta["resolveStatus"] } : {}),
+    ...(["SHORT_URL", "VIDEO_URL", "NOTE_URL", "LIVE_URL", "EMBED_URL", "UNKNOWN_URL"].includes(String(raw.urlType)) ? { urlType: raw.urlType as VideoMeta["urlType"] } : {}),
+    ...(["INVALID_URL", "UNSUPPORTED_PLATFORM", "SHORT_URL_EXPIRED", "REDIRECT_LIMIT_EXCEEDED", "REDIRECT_BLOCKED", "NETWORK_TIMEOUT", "PLATFORM_ACCESS_DENIED", "CAPTCHA_REQUIRED", "LOGIN_REQUIRED", "VIDEO_NOT_FOUND", "METADATA_UNAVAILABLE", "EMBED_NOT_SUPPORTED"].includes(String(raw.errorCode)) ? { errorCode: raw.errorCode as VideoMeta["errorCode"] } : {}),
+    ...(Number.isFinite(Number(raw.resolvedAt)) && Number(raw.resolvedAt) > 0 ? { resolvedAt: Number(raw.resolvedAt) } : {}),
     ...(typeof raw.videoId === "string" && raw.videoId ? { videoId: raw.videoId.slice(0, 64) } : {}),
     ...(typeof raw.title === "string" && raw.title ? { title: raw.title.slice(0, 96) } : {}),
     ...(canonicalUrl ? { canonicalUrl } : {}),
@@ -111,7 +130,7 @@ export async function restore(file: File): Promise<Resource[]> {
         : null;
   if (!Array.isArray(rows) || rows.length > 500)
     throw Error("清单格式无效或超过 500 个资源");
-  return rows.map((r) => {
+  return Promise.all(rows.map(async (r) => {
     if (
       typeof r?.url !== "string" ||
       !plugins.has(r.type) ||
@@ -125,6 +144,7 @@ export async function restore(file: File): Promise<Resource[]> {
         ? r.category.trim().slice(0, 32)
         : undefined;
     const video = r.video ? sanitizeVideoMeta(r.video) : undefined;
+    if (video?.coverAssetId && !video.coverDataUrl) video.coverDataUrl = await loadCoverFromAsset(video.coverAssetId);
     return {
       title: r.title,
       url: validate(r.url),
@@ -133,7 +153,7 @@ export async function restore(file: File): Promise<Resource[]> {
       ...(category ? { category } : {}),
       ...(video ? { video } : {}),
     };
-  });
+  }));
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -174,7 +194,8 @@ export async function exportMathObject(
       base64: bytesToBase64(bytes),
     };
   }
-  const { cover: _c, hasCover: _hc, ...cleanData } = d;
+  const { hasCover: _hc, ...cleanData } = d;
+  if (cleanData.video?.coverAssetId && !cleanData.video.coverDataUrl) cleanData.video = { ...cleanData.video, coverDataUrl: await loadCoverFromAsset(cleanData.video.coverAssetId) };
   const payload = {
     format: "mathobject",
     schemaVersion: 1,
@@ -248,6 +269,7 @@ export async function importMathObject(
       ? d.category.trim().slice(0, 32)
       : undefined;
   const video = d.video ? sanitizeVideoMeta(d.video) : undefined;
+  if (video?.coverAssetId && !video.coverDataUrl) video.coverDataUrl = await loadCoverFromAsset(video.coverAssetId);
 
   const data: ObjectData = {
     schemaVersion: 1,
@@ -260,6 +282,7 @@ export async function importMathObject(
     ...(assetId ? { asset: assetId } : {}),
     ...(category ? { category } : {}),
     ...(video ? { video } : {}),
+    ...(video?.coverDataUrl ? { cover: video.coverDataUrl } : {}),
     ...(d.state !== undefined ? { state: d.state } : {}),
     ...(d.initial !== undefined ? { initial: d.initial } : {}),
   };

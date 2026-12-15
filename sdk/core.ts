@@ -93,8 +93,8 @@ function validVideoMeta(v: unknown): boolean {
   if (!v || typeof v !== "object") return false;
   const m = v as Record<string, unknown>;
   if (typeof m.provider !== "string" || m.provider.length > 24) return false;
-  for (const field of ["canonicalUrl", "embedUrl", "thumbnailUrl", "title", "videoId", "apiSource"]) {
-    if (m[field] !== undefined && (typeof m[field] !== "string" || String(m[field]).length > 4096)) {
+  for (const field of ["canonicalUrl", "originalUrl", "resolvedUrl", "embedUrl", "thumbnailUrl", "title", "videoId", "apiSource"]) {
+    if (m[field] !== undefined && m[field] !== null && (typeof m[field] !== "string" || String(m[field]).length > 4096)) {
       return false;
     }
   }
@@ -129,17 +129,16 @@ export const VW = 960,
 
 export function card(d: ObjectData) {
   const label = d.type === "video" && d.video ? providerLabel(d.video.provider) : plugins.get(d.type)!.label;
-  const ratio = Number(d.video?.aspectRatio);
-  const portrait = d.type === "video" && Number.isFinite(ratio) && ratio > 0 && ratio < 0.9;
-  const cw = portrait ? 540 : 960;
-  const ch = portrait ? 960 : 540;
-  const displayUrl = d.video?.canonicalUrl || d.url || "本机文件";
-  const hasCover =
-    !!(
-      d.cover &&
-      d.cover.length <= 900000 &&
-      /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(d.cover)
-    );
+  const mode = d.video?.coverAspectMode || "auto";
+  const natural = d.video?.coverWidth && d.video?.coverHeight ? d.video.coverWidth / d.video.coverHeight : d.video?.width && d.video?.height ? d.video.width / d.video.height : Number(d.video?.aspectRatio) || 16 / 9;
+  const ratio = mode === "16:9" ? 16 / 9 : mode === "9:16" ? 9 / 16 : mode === "1:1" ? 1 : natural;
+  const portrait = d.type === "video" && ratio < 0.9;
+  const square = d.type === "video" && ratio >= 0.9 && ratio <= 1.1;
+  const cw = portrait ? 540 : square ? 720 : 960;
+  const ch = portrait ? 960 : square ? 720 : 540;
+  const displayUrl = d.video?.canonicalUrl || d.video?.originalUrl || d.url || "本机文件";
+  const cover = d.cover || d.video?.coverDataUrl;
+  const hasCover = !!(cover && cover.length <= 900000 && /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(cover));
   const inkPaths = d.ink
     .map((path) => '<path fill="#c92a47" d="' + path + '"/>')
     .join("");
@@ -150,16 +149,18 @@ export function card(d: ObjectData) {
     : inkPaths;
 
   if (hasCover) {
-    const title = escape(d.title.slice(0, portrait ? 14 : 24));
+    const title = escape((d.title || d.video?.title || displayUrl).slice(0, portrait ? 14 : 24));
     const platform = escape(label);
+    const showTitle = d.video?.coverDisplayMode !== "minimal" && !d.video?.hideTitle;
+    const fit = Math.abs(natural / (cw / ch) - 1) < 0.08 ? "slice" : "meet";
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' + cw + '" height="' + ch + '" viewBox="0 0 ' + cw + ' ' + ch + '">' +
-      '<defs><linearGradient id="cover-shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f172a" stop-opacity="0"/><stop offset="1" stop-color="#0f172a" stop-opacity="0.85"/></linearGradient></defs>' +
-      '<image width="' + cw + '" height="' + ch + '" preserveAspectRatio="xMidYMid slice" href="' + d.cover + '"/>' +
-      '<rect x="0" y="' + Math.round(ch * 0.50) + '" width="' + cw + '" height="' + Math.round(ch * 0.50) + '" fill="url(#cover-shade)"/>' +
+      '<rect width="100%" height="100%" fill="#0f172a"/><defs><linearGradient id="cover-shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f172a" stop-opacity="0"/><stop offset="1" stop-color="#0f172a" stop-opacity="0.85"/></linearGradient></defs>' +
+      '<image width="' + cw + '" height="' + ch + '" preserveAspectRatio="xMidYMid ' + fit + '" href="' + cover + '"/>' +
+      (showTitle ? '<rect x="0" y="' + Math.round(ch * 0.50) + '" width="' + cw + '" height="' + Math.round(ch * 0.50) + '" fill="url(#cover-shade)"/>' : '') +
       '<circle cx="' + cw/2 + '" cy="' + ch/2 + '" r="45" fill="rgba(15,23,42,0.55)"/><path d="M' + (cw/2-12) + ' ' + (ch/2-22) + 'v44l36 -22Z" fill="white"/>' +
-      '<g font-family="sans-serif" fill="white"><text x="40" y="' + (ch-120) + '" font-size="22">' + platform + '</text><text x="40" y="' + (ch-75) + '" font-size="32" font-weight="600">' + title + '</text><text x="40" y="' + (ch-30) + '" font-size="19">选中后点「交互」播放</text></g>' + inkLayer + '</svg>';
+      (showTitle ? '<g font-family="sans-serif" fill="white"><text x="40" y="' + (ch-120) + '" font-size="22">' + platform + '</text><text x="40" y="' + (ch-75) + '" font-size="32" font-weight="600">' + title + '</text><text x="40" y="' + (ch-30) + '" font-size="19">' + escape(d.video?.duration ? Math.round(d.video.duration) + ' 秒' : displayUrl.slice(0, 45)) + '</text></g>' : '') + inkLayer + '</svg>';
   }
-
+  if (square) return '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="720" viewBox="0 0 720 720"><rect width="720" height="720" fill="#f1f5fb"/><text x="40" y="80" font-family="sans-serif" fill="#2163bf">' + escape(label) + '</text><circle cx="360" cy="360" r="45" fill="#2163bf"/><path d="M350 338v44l36 -22Z" fill="white"/><text x="40" y="600" font-family="sans-serif">' + escape((d.title || displayUrl).slice(0, 24)) + '</text></svg>';
   if (portrait) {
     return (
       '<svg xmlns="http://www.w3.org/2000/svg" width="540" height="960" viewBox="0 0 540 960" preserveAspectRatio="none"><rect width="540" height="960" rx="22" fill="#f1f5fb"/><g font-family="sans-serif" fill="#2163bf"><text x="40" y="76" font-size="24">' +
@@ -168,7 +169,7 @@ export function card(d: ObjectData) {
       escape(d.title.slice(0, 14)) +
       '</text><text x="40" y="346" font-size="20">' +
       escape(displayUrl.slice(0, 38)) +
-      '</text><text x="40" y="896" fill="#526884" font-size="21">静态封面 · 选中后点「交互」播放</text></g>' +
+      '</text><text x="40" y="896" fill="#526884" font-size="21">' + (d.video?.embedUrl ? '点击加载官方播放器' : '静态封面 · 选中后点「交互」播放') + '</text></g>' +
       (hasCover ? '<image width="540" height="960" preserveAspectRatio="xMidYMid slice" href="' + d.cover + '"/>' : "") +
       inkLayer +
       "</svg>"
@@ -192,7 +193,8 @@ export function card(d: ObjectData) {
 
 export function write(api: any, d: ObjectData, box: any, old?: any) {
   const { cover, ...metadata } = d;
-  let preview = cover && /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(cover) && cover.length <= 900000 ? cover : undefined;
+  const coverCandidate = cover || metadata.video?.coverDataUrl;
+  let preview = coverCandidate && /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(coverCandidate) && coverCandidate.length <= 900000 ? coverCandidate : undefined;
   // Keep the bitmap solely in the native file entry. Reuse it when redrawing ink.
   if (!preview && (old || box.source) && metadata.hasCover) {
     const url = api.getFiles()[(old || box.source).fileId]?.dataURL;

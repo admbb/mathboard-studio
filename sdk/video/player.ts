@@ -1,6 +1,6 @@
 import type { ObjectData } from "../core";
 import type { VideoMeta, VideoPlayerHandle, VideoProviderId } from "./types";
-import { parseVideoInput } from "./providers";
+import { parseVideoInput, providerLabel } from "./providers";
 import { iframeSecurityPolicy, validateEmbedUrl, validateVideoUrl } from "./security";
 import { notifyPlay, registerPlayer } from "./playbackManager";
 
@@ -290,6 +290,7 @@ function mountEmbedIframe(
   }
 
   let settled = false;
+  let external: VideoPlayerHandle | undefined;
   const loadTimer = window.setTimeout(() => {
     if (!settled) {
       opts.onError?.("官方播放器响应较慢，可能是网络或平台防盗链限制");
@@ -383,7 +384,9 @@ function mountEmbedIframe(
   iframe.onerror = () => {
     settled = true;
     clearTimeout(loadTimer);
-    opts.onError?.("播放器加载失败，请使用「外部打开原视频」观看");
+    iframe.onload = iframe.onerror = null;
+    iframe.remove();
+    external = mountExternal(opts);
   };
 
   iframe.src = effectiveSrc;
@@ -430,6 +433,7 @@ function mountEmbedIframe(
           opts.onSaveProgress?.(currentTime);
         }
       }
+      external?.dispose();
       iframe.onload = iframe.onerror = null;
       iframe.src = "about:blank";
       iframe.remove();
@@ -437,7 +441,22 @@ function mountEmbedIframe(
   };
 }
 
+function mountExternal(opts: MountVideoOptions): VideoPlayerHandle {
+  const meta = opts.data.video;
+  const root = document.createElement("div"); root.style.cssText = "display:flex;flex-direction:column;gap:12px;padding:20px;align-items:center;overflow:auto";
+  const cover = meta?.coverUrl || meta?.thumbnailUrl;
+  if (cover) { try { const img = document.createElement("img"); img.src = validateVideoUrl(cover); img.alt = "视频封面"; img.style.cssText = "max-width:100%;max-height:240px;object-fit:contain"; root.append(img); } catch {} }
+  const title = document.createElement("strong"); title.textContent = meta?.title || opts.data.title || "视频"; root.append(title);
+  const author = document.createElement("span"); author.textContent = [meta?.provider ? providerLabel(meta.provider) : "视频", meta?.author].filter(Boolean).join(" · "); root.append(author);
+  try { const link = document.createElement("a"); link.href = validateVideoUrl(meta?.canonicalUrl || meta?.resolvedUrl || meta?.originalUrl || opts.source); link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = "外部打开原视频"; root.append(link); } catch {}
+  if (meta?.originalUrl) { const text = document.createElement("small"); text.textContent = "原始链接：" + meta.originalUrl; text.style.overflowWrap = "anywhere"; root.append(text); }
+  opts.root.append(root);
+  return { play() {}, pause() {}, seek() {}, getCurrentTime: () => 0, getDuration: () => 0, setMode() {}, dispose() { root.remove(); } };
+}
+
 export function mountVideoProvider(opts: MountVideoOptions): VideoPlayerHandle {
+  const v = opts.data.video;
+  if (v && (v.playbackType === "external" || (!["local", "mp4", "webm", "hls"].includes(v.provider) && !v.embedUrl))) return mountExternal(opts);
   const { provider, meta, src } = resolveEffectiveMeta(opts);
   if (["local", "mp4", "webm", "hls"].includes(provider)) {
     return mountHtmlVideo(opts, provider, src);

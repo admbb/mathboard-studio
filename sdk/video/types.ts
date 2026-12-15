@@ -1,4 +1,10 @@
+import type { VideoCoverAssetMeta } from "./thumbnailProvider";
+export type VideoUrlType = "SHORT_URL" | "VIDEO_URL" | "NOTE_URL" | "LIVE_URL" | "EMBED_URL" | "UNKNOWN_URL";
+export type VideoPlaybackType = "iframe" | "direct" | "external";
+export type VideoResolveStatus = "resolved" | "partial" | "restricted" | "failed";
+export type VideoResolveErrorCode = "INVALID_URL" | "UNSUPPORTED_PLATFORM" | "SHORT_URL_EXPIRED" | "REDIRECT_LIMIT_EXCEEDED" | "REDIRECT_BLOCKED" | "NETWORK_TIMEOUT" | "PLATFORM_ACCESS_DENIED" | "CAPTCHA_REQUIRED" | "LOGIN_REQUIRED" | "VIDEO_NOT_FOUND" | "METADATA_UNAVAILABLE" | "EMBED_NOT_SUPPORTED";
 export type VideoProviderId =
+  | "kuaishou" | "xiaohongshu" | "wechat_channels"
   | "douyin"
   | "bilibili"
   | "youtube"
@@ -19,7 +25,9 @@ export interface VideoCapabilities {
   canTimelineAnnotate: boolean;
 }
 
-export interface VideoMeta {
+export interface VideoMeta extends VideoCoverAssetMeta {
+  coverAspectMode?: "auto" | "16:9" | "9:16" | "1:1"; coverDisplayMode?: "full" | "minimal" | "custom"; hideTitle?: boolean;
+  originalUrl?: string; resolvedUrl?: string; platform?: VideoProviderId; coverUrl?: string; author?: string; authorAvatar?: string; publishedAt?: string; playbackType?: VideoPlaybackType; resolveStatus?: VideoResolveStatus; resolvedAt?: number; urlType?: VideoUrlType; errorCode?: VideoResolveErrorCode;
   provider: VideoProviderId;
   videoId?: string;
   title?: string;
@@ -35,6 +43,7 @@ export interface VideoMeta {
 }
 
 export interface ParsedVideoInput {
+  urlType?: VideoUrlType; urls?: string[]; originalUrl?: string;
   provider: VideoProviderId;
   videoId?: string;
   canonicalUrl: string;
@@ -48,6 +57,7 @@ export interface ParsedVideoInput {
 }
 
 export interface VideoResolveResult {
+  success?: boolean; status?: VideoResolveStatus; errorCode?: VideoResolveErrorCode | null; playback?: { type: VideoPlaybackType; embedUrl: string | null; playable: boolean }; originalUrl?: string; resolvedUrl?: string | null; hops?: any[]; userAction?: string;
   ok: boolean;
   coverDataUrl?: string;
   meta?: VideoMeta;
@@ -65,3 +75,5 @@ export interface VideoPlayerHandle {
   getMediaElement?(): HTMLVideoElement | null;
   dispose(): void;
 }
+
+export type VideoObjectSpec = VideoMeta;

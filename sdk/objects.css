@@ -265,3 +265,26 @@
   color: #fff;
   font-size: 12px;
 }
+
+.mo-dialog .mo-resolve-progress, .mo-dialog .mo-video-preview, .mo-dialog .mo-resolve-error { min-width: 0; max-width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid var(--mo-line); border-radius: 10px; background: var(--mo-soft); }
+.mo-dialog .mo-resolve-progress { display: block; color: inherit; overflow-wrap: anywhere; }
+.mo-dialog .mo-video-preview { display: flex; justify-content: flex-start; align-items: flex-start; flex-wrap: wrap; }
+.mo-video-preview img { width: 120px; max-width: 100%; max-height: 100px; object-fit: contain; border-radius: 6px; }
+.mo-dialog .mo-video-details { display: flex; flex: 1 1 200px; min-width: 0; flex-direction: column; align-items: flex-start; gap: 5px; }
+.mo-video-details small, .mo-resolve-error p { overflow-wrap: anywhere; word-break: break-word; }
+.mo-dialog .mo-resolve-error { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
+.mo-dialog .mo-resolve-error[role="alert"] { position: static; inset: auto; top: auto; left: auto; right: auto; bottom: auto; transform: none; box-shadow: none; width: 100%; max-width: 100%; margin: 0; z-index: auto; }
+.mo-resolve-error p { flex-basis: 100%; }
+@media (max-width: 480px) { .mo-dialog { width: min(95vw, 490px); padding: 12px; } .mo-dialog .mo-detect, .mo-dialog .mo-resolve-error { flex-wrap: wrap; } .mo-dialog .mo-resolve-error button { flex: 1 1 130px; min-width: 0; } }
+
+.mo-dialog .mo-cover-controls { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 8px; min-width: 0; }
+.mo-cover-controls label { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.mo-cover-controls select { max-width: 100% !important; }
+.mo-video-preview img { object-fit: contain; background: #0f172a; }
+
+.mo-box.mo-cover-idle { background: transparent; outline: none; pointer-events: auto; }
+.mo-cover-play { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; color: white; pointer-events: auto; cursor: pointer; font-size: 22px; }
+.mo-cover-play span { display: inline-flex; align-items: center; justify-content: center; width: 52px; height: 52px; border-radius: 50%; background: #10203bd9; }
+.mo-dialog .mo-property-size { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
+.mo-property-size label { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.mo-dialog .mo-property-size input[type=number] { width: 88px; max-width: 100% !important; }
