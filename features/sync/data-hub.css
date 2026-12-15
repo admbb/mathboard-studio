@@ -1,0 +1,238 @@
+.mb-v2-hub-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 2600;
+  background: rgba(12, 21, 36, 0.45);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.mb-v2-hub-modal {
+  width: min(760px, 95vw);
+  max-height: 90dvh;
+  background: #ffffff;
+  color: #192534;
+  border: 1px solid #d4dfef;
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 18px 48px rgba(14, 29, 58, 0.25);
+}
+
+.mb-v2-hub-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mb-v2-hub-header h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.mb-v2-hub-header button {
+  padding: 5px 12px;
+  min-height: 32px;
+  border-radius: 8px;
+  border: 1px solid #d0dcf0;
+  background: #f6f9ff;
+  cursor: pointer;
+}
+
+.mb-v2-hub-tabs,
+.mb-v2-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mb-v2-hub-tabs button,
+.mb-v2-subtabs button {
+  padding: 6px 12px;
+  min-height: 34px;
+  border-radius: 9px;
+  border: 1px solid #d8e2f0;
+  background: #f5f8fd;
+  color: #3e526d;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mb-v2-hub-tabs button[aria-pressed="true"],
+.mb-v2-subtabs button[aria-pressed="true"] {
+  background: #e3eeff;
+  border-color: #2f6fe4;
+  color: #1556c2;
+  font-weight: 600;
+}
+
+.mb-v2-hub-body {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.mb-v2-hub-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mb-v2-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.mb-v2-inline-form input[type="text"] {
+  flex: 1;
+  min-width: 180px;
+  padding: 6px 10px;
+  border: 1px solid #cbd7e8;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+}
+
+.mb-v2-inline-form button,
+.mb-v2-card-actions button {
+  padding: 6px 12px;
+  min-height: 32px;
+  border-radius: 8px;
+  border: 1px solid #d0dcf0;
+  background: #f5f8fd;
+  color: #192534;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mb-v2-inline-form button.primary,
+.mb-v2-card-actions button.primary {
+  background: #2f6fe4;
+  border-color: #2f6fe4;
+  color: #ffffff;
+}
+
+.mb-v2-card-actions button.danger {
+  background: #fff1f2;
+  border-color: #f8b4bc;
+  color: #c92a42;
+}
+
+.mb-v2-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mb-v2-card {
+  border: 1px solid #dbe4f2;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #fbfdff;
+  display: grid;
+  gap: 8px;
+}
+
+.mb-v2-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.mb-v2-card-head span,
+.mb-v2-card-meta,
+.mb-v2-muted {
+  font-size: 12px;
+  color: #5b6e8d;
+}
+
+.mb-v2-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.mb-v2-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mb-v2-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+  font-size: 12px;
+}
+
+.mb-v2-notice {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #edf5ff;
+  border: 1px solid #c3dcff;
+  color: #134eaa;
+  font-size: 12px;
+}
+
+.mb-v2-conflict-diff {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  padding: 8px;
+  border-radius: 8px;
+  background: #f5f8fd;
+}
+
+.mb-v2-conflict-diff input {
+  padding: 5px 8px;
+  border: 1px solid #cbd7e8;
+  border-radius: 6px;
+  font-family: monospace;
+}
+
+:root[data-theme="dark"] .mb-v2-hub-modal,
+body.mb.dark .mb-v2-hub-modal {
+  background: #1d2635;
+  border-color: #344359;
+  color: #e4ebfa;
+}
+
+:root[data-theme="dark"] .mb-v2-card,
+body.mb.dark .mb-v2-card,
+:root[data-theme="dark"] .mb-v2-conflict-diff,
+body.mb.dark .mb-v2-conflict-diff {
+  background: #242e3e;
+  border-color: #344359;
+}
+
+:root[data-theme="dark"] .mb-v2-hub-header button,
+:root[data-theme="dark"] .mb-v2-hub-tabs button,
+:root[data-theme="dark"] .mb-v2-subtabs button,
+:root[data-theme="dark"] .mb-v2-inline-form button:not(.primary),
+:root[data-theme="dark"] .mb-v2-card-actions button:not(.primary):not(.danger),
+body.mb.dark .mb-v2-hub-header button,
+body.mb.dark .mb-v2-hub-tabs button,
+body.mb.dark .mb-v2-subtabs button,
+body.mb.dark .mb-v2-inline-form button:not(.primary),
+body.mb.dark .mb-v2-card-actions button:not(.primary):not(.danger) {
+  background: #2b384c;
+  border-color: #344359;
+  color: #dbe6fb;
+}
+
+:root[data-theme="dark"] .mb-v2-hub-tabs button[aria-pressed="true"],
+:root[data-theme="dark"] .mb-v2-subtabs button[aria-pressed="true"],
+body.mb.dark .mb-v2-hub-tabs button[aria-pressed="true"],
+body.mb.dark .mb-v2-subtabs button[aria-pressed="true"] {
+  background: #233e66;
+  color: #aacbff;
+}

@@ -58,7 +58,7 @@ export default function StatusPill({
     status.pendingCount > 0 ? `待同步 ${status.pendingCount} 项` : "",
     status.conflictCount > 0 ? `冲突 ${status.conflictCount} 项` : "",
     status.offlineReady ? "支持离线使用" : "",
-    "点击查看版本历史与离线同步",
+    "点击管理检查点、离线备份与多端同步",
   ]
     .filter(Boolean)
     .join(" · ");

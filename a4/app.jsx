@@ -4,7 +4,7 @@ import Objects from "../sdk/Objects";
 import Switch from "../studio/Switch";
 import React, { Suspense, useState, useEffect, useRef, useMemo } from "react";
 import { createRoot } from "react-dom/client";
-import { get } from "idb-keyval";
+import { get, set } from "idb-keyval";
 import {
   BookOpen,
   PanelLeft,
@@ -110,6 +110,16 @@ import {
   exportOfficialExcalidraw,
   importOfficialExcalidraw,
 } from "../features/math/excalidrawExport";
+import { initOfflineServiceWorker } from "../core/offline";
+import { broadcastTabMessage, subscribeTabMessages } from "../features/sync/tabs";
+import {
+  enqueueOutboxOperation,
+  getSyncConfig,
+  runSyncCycle,
+} from "../features/sync/engine";
+const WorkspaceDataHub = React.lazy(() =>
+  import("../features/sync/WorkspaceDataHub"),
+);
 import {
   SHAPE_TYPES,
   isShape,
@@ -599,7 +609,8 @@ function App() {
     [noSnap, pauseSnap] = useState(false),
     [guidesByPage, setGuidesByPage] = useState(readGuides),
     [pasteLatexPrompt, setPasteLatexPrompt] = useState(null),
-    [excalidrawReport, setExcalidrawReport] = useState(null);
+    [excalidrawReport, setExcalidrawReport] = useState(null),
+    [dataHubTab, setDataHubTab] = useState(null);
 
   // Shelf & Overview UI states
   const [shelfQuery, setShelfQuery] = useState(""),
@@ -1060,13 +1071,40 @@ function App() {
     S("正在保存");
     setSaveSyncStatus("saving");
     return save(next, previous === saved.current ? previous : null)
-      .then(() => {
+      .then(async () => {
         saved.current = next;
         if (pendingDoc.current?.next === next) pendingDoc.current = null;
         setDirty(false);
         if (last.current === next) {
           S("已保存至本机");
           setSaveSyncStatus("saved_local");
+          broadcastTabMessage({
+            type: "doc_updated",
+            documentId: next.id,
+          });
+          if (getFlags().offlineSyncV2) {
+            const syncCfg = getSyncConfig();
+            if (syncCfg.enabled && syncCfg.autoPush) {
+              const db = getV2Db();
+              await enqueueOutboxOperation(db, {
+                schemaVersion: 2,
+                operationId: "a4save_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
+                documentId: next.id,
+                pageId: next.active || next.pages?.[0]?.id || "p1",
+                baseRevision: Math.max(0, Number(next.revision || 1) - 1),
+                action: "update_page_meta",
+                payload: {
+                  fullSnapshot: {
+                    title: next.title,
+                    pages: next.pages,
+                  },
+                },
+                source: "user",
+                createdAt: Date.now(),
+              });
+              runSyncCycle(db).catch(() => {});
+            }
+          }
         }
       })
       .catch(() => {
@@ -1253,9 +1291,30 @@ function App() {
       const id = await get("recent");
       await reset(id ? await load(id) : book());
       if (getFlags().offlineSyncV2) {
+        initOfflineServiceWorker().catch(() => {});
         migrateLegacyIdbKeyval(getV2Db(), { get }).catch(() => {});
       }
     })().catch((e) => E("打开笔记失败：" + e.message));
+  }, []);
+
+  useEffect(() => {
+    return subscribeTabMessages(async (msg) => {
+      if (
+        msg.type === "doc_updated" &&
+        msg.documentId &&
+        docRef.current?.id === msg.documentId &&
+        !pendingDoc.current
+      ) {
+        try {
+          const fresh = await load(msg.documentId);
+          docRef.current = fresh;
+          saved.current = fresh;
+          D(fresh);
+        } catch {
+          // Ignore deleted/missing refresh
+        }
+      }
+    });
   }, []);
 
   useEffect(() => {
@@ -2564,24 +2623,7 @@ function App() {
           )}
           <StatusPill
             compact
-            onClick={() =>
-              run(async () => {
-                if (!getFlags().offlineSyncV2 || !docRef.current) return;
-                const db = getV2Db();
-                const rev = await createRevision(db, {
-                  documentId: docRef.current.id,
-                  trigger: "manual",
-                  title: "手动检查点",
-                  summary: `保存第 ${idx + 1}/${docRef.current.pages.length} 页检查点`,
-                  snapshot: docRef.current,
-                });
-                const total = (await listRevisions(db, docRef.current.id)).length;
-                S("已保存至本机");
-                setSaveSyncStatus("saved_local", {
-                  detail: `已创建检查点 #${rev.revision}（共 ${total} 个版本）`,
-                });
-              })
-            }
+            onClick={() => setDataHubTab("history")}
           />
         </div>
         <div className="group pens">
@@ -2939,6 +2981,15 @@ function App() {
             </>
           )}
           <div className="settings-actions">
+            <button
+              type="button"
+              onClick={() => {
+                O(false);
+                setDataHubTab("offline");
+              }}
+            >
+              版本历史 / .mathpack 备份
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -4630,6 +4681,50 @@ function App() {
             ))}
           </section>
         </div>
+      )}
+
+      {dataHubTab && (
+        <Suspense fallback={<div className="veil"><section>正在打开数据中心…</section></div>}>
+          <WorkspaceDataHub
+            initialTab={dataHubTab}
+            documentId={doc.id}
+            activePageId={page?.id}
+            doc={doc}
+            hasUnsavedEdits={dirty}
+            readLegacySource={(id) => get("source:" + id)}
+            writeLegacySource={(id, buf) => set("source:" + id, buf)}
+            onRestoreSnapshot={async (snap) => {
+              if (!snap) return;
+              const restored = {
+                ...doc,
+                ...snap,
+                id: doc.id,
+                pages: Array.isArray(snap.pages) && snap.pages.length ? snap.pages : doc.pages,
+              };
+              commit(restored);
+            }}
+            onSaveAsNewNotebook={async (_nb, snap) => {
+              await save(snap, null);
+              await reset(snap);
+              L(await shelf(true));
+            }}
+            onRestoreTrashItem={async (item) => {
+              if (item.kind === "notebook" && item.payload) {
+                await save(item.payload, null);
+                L(await shelf(true));
+              }
+            }}
+            onImportMathPack={async (restoredDoc) => {
+              await save(restoredDoc, null);
+              await reset(restoredDoc);
+              L(await shelf(true));
+            }}
+            onApplyResolvedDoc={async (nextDoc) => {
+              commit(nextDoc);
+            }}
+            onClose={() => setDataHubTab(null)}
+          />
+        </Suspense>
       )}
 
       {busy && (

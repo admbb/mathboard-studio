@@ -64,6 +64,10 @@ import {
   exportOfficialExcalidraw,
   importOfficialExcalidraw,
 } from "../features/math/excalidrawExport";
+import WorkspaceDataHub from "../features/sync/WorkspaceDataHub";
+import { initOfflineServiceWorker } from "../core/offline";
+import { broadcastTabMessage, subscribeTabMessages } from "../features/sync/tabs";
+import { importOfficialExcalidraw as restoreOfficialExcalidraw } from "../features/math/excalidrawExport";
 import "./tokens.css";
 import "./work.css";
 const list = {
@@ -266,7 +270,17 @@ export default function Studio({
   };
   const [seed, setSeed] = useState({}),
     [popup, setPopup] = useState(null),
-    [compatReport, setCompatReport] = useState(null);
+    [compatReport, setCompatReport] = useState(null),
+    [hubTab, setHubTab] = useState(null);
+
+  useEffect(() => {
+    initOfflineServiceWorker().catch(() => {});
+    return subscribeTabMessages((msg) => {
+      if (msg.type === "sync_completed") {
+        setSaveSyncStatus("synced");
+      }
+    });
+  }, []);
   const selectedFormula = () => {
     const ids = Object.keys(api.getAppState().selectedElementIds);
     return ids.length === 1
@@ -431,6 +445,10 @@ export default function Studio({
             deletedAt: null,
           });
           setSaveSyncStatus("saved_local");
+          broadcastTabMessage({
+            type: "doc_updated",
+            documentId: "infinite-board-main",
+          });
         } catch {
           setSaveSyncStatus("error", { detail: "画布本地索引保存失败" });
         }
@@ -962,27 +980,7 @@ export default function Studio({
           <Switch />
           <StatusPill
             compact={small || compact}
-            onClick={async () => {
-              if (!getFlags().offlineSyncV2) return;
-              try {
-                const db = getV2Db();
-                const rev = await createRevision(db, {
-                  documentId: "infinite-board-main",
-                  trigger: "manual",
-                  title: "无限画布检查点",
-                  summary: `检查点：${api.getSceneElements().length} 个画布元素`,
-                  snapshot: {
-                    mode: "infinite",
-                    elements: api.getSceneElements(),
-                  },
-                });
-                setSaveSyncStatus("saved_local", {
-                  detail: `已创建画布检查点 #${rev.revision}`,
-                });
-              } catch {
-                setSaveSyncStatus("error");
-              }
-            }}
+            onClick={() => setHubTab("history")}
           />
           <div className="mb-actions">
             <Objects api={api} />
@@ -1329,6 +1327,11 @@ export default function Studio({
                           ))}
                         </div>
                       )}
+                      <Btn
+                        label="版本历史与 .mathpack 备份"
+                        i={BookOpen}
+                        onClick={() => setHubTab("offline")}
+                      />
                       <h4>文档范围</h4>
                       <p>
                         无限画布可保存为 .excalidraw 文件。分页与 PDF
@@ -1516,6 +1519,62 @@ export default function Studio({
             isDark={document.body.dataset.night === "true"}
           />
         </aside>
+      )}
+      {hubTab && (
+        <WorkspaceDataHub
+          initialTab={hubTab}
+          documentId="infinite-board-main"
+          activePageId="infinite-canvas"
+          doc={{
+            id: "infinite-board-main",
+            title: name,
+            mode: "infinite",
+            active: "infinite-canvas",
+            pages: [
+              {
+                id: "infinite-canvas",
+                paper: "空白",
+                items: api.getSceneElements(),
+              },
+            ],
+          }}
+          onRestoreSnapshot={(snap) => {
+            const els = Array.isArray(snap?.elements)
+              ? snap.elements
+              : snap?.pages?.[0]?.items || [];
+            const restored = restoreOfficialExcalidraw(
+              JSON.stringify({ type: "excalidraw", version: 2, elements: els }),
+            );
+            const fl = Object.values(restored.files);
+            if (fl.length) api.addFiles(fl);
+            api.updateScene({
+              elements: restored.elements,
+              captureUpdate: "IMMEDIATELY",
+            });
+            setSaveSyncStatus("saved_local");
+          }}
+          onImportMathPack={(restoredDoc) => {
+            const firstItems = restoredDoc?.pages?.[0]?.items || [];
+            const restored = restoreOfficialExcalidraw(
+              JSON.stringify({
+                type: "excalidraw",
+                version: 2,
+                elements: firstItems,
+              }),
+            );
+            const fl = Object.values(restored.files);
+            if (fl.length) api.addFiles(fl);
+            api.updateScene({
+              elements: restored.elements,
+              captureUpdate: "IMMEDIATELY",
+            });
+          }}
+          onApplyResolvedDoc={(nextDoc) => {
+            const items = nextDoc?.pages?.[0]?.items || [];
+            api.updateScene({ elements: items, captureUpdate: "IMMEDIATELY" });
+          }}
+          onClose={() => setHubTab(null)}
+        />
       )}
     </>
   );

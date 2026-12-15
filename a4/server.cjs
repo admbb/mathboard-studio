@@ -8,6 +8,7 @@ const calcProxy = require("../studio/calc-proxy.cjs");
 const videoProxy = require("../studio/video-proxy.cjs");
 const { createVideoProxy } = videoProxy;
 const orcaProxy = require("../studio/orca-proxy.cjs");
+const syncProxy = require("../studio/sync-proxy.cjs");
 const { classifyIp } = require("../orca/network.cjs");
 const dir = process.env.A4_DIST
   ? path.resolve(process.env.A4_DIST)
@@ -196,10 +197,23 @@ async function handler(
   if (file.startsWith("api/calc/")) return calcProxy(req, res, authority);
   if (file.startsWith("api/video/")) return activeVideoProxy(req, res, authority);
   if (file.startsWith("api/orca/")) return activeOrcaProxy(req, res, authority);
+  if (file.startsWith("api/sync/")) return syncProxy(req, res, authority);
   if (!["GET", "HEAD"].includes(req.method)) return end(405);
-  if (!/^[\w.-]+$/.test(file) || !Object.hasOwn(mime, file.split(".").at(-1)))
+  const safeRootFile = /^[\w.-]+$/.test(file);
+  const safeFontFile = /^mathlive-fonts\/[\w.-]+\.woff2$/.test(file);
+  if (
+    (!safeRootFile && !safeFontFile) ||
+    !Object.hasOwn(mime, file.split(".").at(-1))
+  ) {
     return end(404);
-  const stream = fs.createReadStream(path.join(dir, file));
+  }
+  const absPath = path.resolve(dir, file);
+  const baseDir = path.resolve(dir);
+  if (!absPath.startsWith(baseDir + path.sep)) return end(403);
+  if (file === "sw.js") {
+    res.setHeader("Service-Worker-Allowed", "/");
+  }
+  const stream = fs.createReadStream(absPath);
   stream.on("error", () => (res.headersSent ? res.destroy() : end(404)));
   res.setHeader("Content-Type", mime[file.split(".").at(-1)]);
   stream.pipe(res);

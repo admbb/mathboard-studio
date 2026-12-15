@@ -107,3 +107,27 @@ if (process.argv.includes("--deploy")) {
   );
 } else fs.writeFileSync(dir + "index.html", split);
 fs.writeFileSync(dir + "assets/index-CAT-yvBO.js", app);
+
+const boardPrecache = [
+  "/",
+  "/index.html",
+  "/assets/mb/entry.js",
+  "/assets/mb/entry.css",
+];
+if (fs.existsSync(path.join(dir, "assets/mb/mathlive-fonts"))) {
+  for (const f of fs.readdirSync(path.join(dir, "assets/mb/mathlive-fonts"))) {
+    if (f.endsWith(".woff2")) {
+      boardPrecache.push("/assets/mb/mathlive-fonts/" + f);
+    }
+  }
+}
+const swTemplate = fs.readFileSync(
+  path.resolve(__dirname, "core/sw-template.js"),
+  "utf8",
+);
+fs.writeFileSync(
+  path.join(dir, "sw.js"),
+  swTemplate
+    .replace('"__SW_VERSION__"', JSON.stringify("board-" + stamp))
+    .replace("__PRECACHE_URLS__", JSON.stringify(boardPrecache)),
+);
