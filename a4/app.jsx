@@ -73,6 +73,7 @@ import "./paper.css";
 const colors = ["#192534", "#205fc9", "#cb3547", "#178663", "#854ec0"];
 const marker = ["#ffda21", "#8ceb46", "#ff859c", "#53caff", "#bba2fa"];
 const PREFS_KEY = "a4.prefs.v1";
+const GUIDES_KEY = "a4.guides.v1";
 
 const defaultPrefs = {
   pen: colors[0],
@@ -83,8 +84,18 @@ const defaultPrefs = {
   eraserRadius: 12,
   eraserBack: false,
   lefty: false,
+  showRulers: false,
   theme: "system",
 };
+
+function readGuides() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(GUIDES_KEY) || "{}");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch {
+    return {};
+  }
+}
 
 function readPrefs() {
   try {
@@ -98,6 +109,7 @@ function readPrefs() {
       penOnly: !!raw.penOnly,
       eraserBack: !!raw.eraserBack,
       lefty: !!raw.lefty,
+      showRulers: !!raw.showRulers,
       theme: ["system", "light", "dark"].includes(raw.theme)
         ? raw.theme
         : "system",
@@ -372,7 +384,8 @@ function App() {
     [bgNonce, setBgNonce] = useState(0),
     [missingBanner, setMissingBanner] = useState(""),
     [dirty, setDirty] = useState(false),
-    [noSnap, pauseSnap] = useState(false);
+    [noSnap, pauseSnap] = useState(false),
+    [guidesByPage, setGuidesByPage] = useState(readGuides);
 
   // Shelf & Overview UI states
   const [shelfQuery, setShelfQuery] = useState(""),
@@ -414,6 +427,21 @@ function App() {
     bounds = Bounds(sel);
   const { w: pw, h: ph, label: sizeLabel } = pageSize(page);
   const scale = baseScale * userZoom;
+  const pageGuides = (page && guidesByPage[page.id]) || [];
+
+  function updatePageGuides(updater) {
+    if (!page) return;
+    const pid = page.id;
+    setGuidesByPage((prev) => {
+      const cur = prev[pid] || [];
+      const nextList = typeof updater === "function" ? updater(cur) : updater;
+      const next = { ...prev, [pid]: nextList };
+      try {
+        localStorage.setItem(GUIDES_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }
 
   // Persist user writing preferences
   useEffect(() => {
@@ -892,6 +920,16 @@ function App() {
           pts: [[x, y, f]],
           mode: "resize",
           corner,
+          snap: !noSnap
+            ? new DragSnap(
+                page.items,
+                ids,
+                layoutPrefs(),
+                { x: 0, y: 0, width: pw, height: ph },
+                pageGuides,
+              )
+            : null,
+          bypass: e.altKey,
           orig: {
             x: target.x,
             y: target.y,
@@ -950,6 +988,7 @@ function App() {
               ids,
               layoutPrefs(),
               { x: 0, y: 0, width: pw, height: ph },
+              pageGuides,
             )
           : null,
       bypass: e.altKey,
@@ -993,14 +1032,34 @@ function App() {
       const dy = g.corner.includes("n") ? ay - v : v - ay;
       const ratio = g.orig.width / Math.max(1, g.orig.height);
       const rawW = Math.max(16, dx, dy * ratio);
-      const maxW = g.corner.includes("w") ? ax : pw - ax;
-      const maxH = g.corner.includes("n") ? ay : ph - ay;
-      const newW = Math.min(rawW, maxW, maxH * ratio);
-      const newH = newW / ratio;
-      const nx = g.corner.includes("w") ? ax - newW : ax;
-      const ny = g.corner.includes("n") ? ay - newH : ay;
-      g.box = { x: nx, y: ny, width: newW, height: newH };
-      ctx.strokeRect(nx, ny, newW, newH);
+      const pageBox = { x: 0, y: 0, width: pw, height: ph };
+      const res = g.snap
+        ? g.snap.snapResize(
+            g.orig,
+            rawW,
+            rawW / ratio,
+            scale,
+            g.corner,
+            g.bypass || g.pts.length === 1,
+          )
+        : (() => {
+            const maxW = g.corner.includes("w") ? ax : pw - ax;
+            const maxH = g.corner.includes("n") ? ay : ph - ay;
+            const w = Math.min(rawW, maxW, maxH * ratio);
+            const h = w / ratio;
+            return {
+              x: g.corner.includes("w") ? ax - w : ax,
+              y: g.corner.includes("n") ? ay - h : ay,
+              width: w,
+              height: h,
+              guides: [],
+            };
+          })();
+      g.box = { x: res.x, y: res.y, width: res.width, height: res.height };
+      ctx.strokeRect(res.x, res.y, res.width, res.height);
+      if (res.guides.length || pageGuides.length) {
+        paintGuides(ctx, scale, res, res, pageBox, pageGuides);
+      }
     } else if (g.mode === "move") {
       const dx = Math.max(
           -bounds.x,
@@ -1021,7 +1080,15 @@ function App() {
         bounds.width,
         bounds.height,
       );
-      if (result) paintGuides(ctx, scale, result, bounds, { x: 0, y: 0, width: pw, height: ph });
+      if (result)
+        paintGuides(
+          ctx,
+          scale,
+          result,
+          bounds,
+          { x: 0, y: 0, width: pw, height: ph },
+          pageGuides,
+        );
     } else if (g.mode === "rect") ctx.strokeRect(x, y, u - x, v - y);
     else if (g.mode === "lasso") {
       ctx.beginPath();
@@ -1252,6 +1319,7 @@ function App() {
             notebook={{
               book: doc,
               page,
+              pageBox: { x: 0, y: 0, width: pw, height: ph },
               go,
               commit,
               sheet,
@@ -1527,6 +1595,14 @@ function App() {
             />
           </label>
           <label>
+            显示标尺与辅助线
+            <input
+              type="checkbox"
+              checked={prefs.showRulers}
+              onChange={(e) => K({ ...prefs, showRulers: e.target.checked })}
+            />
+          </label>
+          <label>
             界面主题
             <select
               aria-label="界面主题"
@@ -1796,6 +1872,101 @@ function App() {
                 })}
             </Page>
             <canvas ref={live} width={1250} height={1768} />
+            {prefs.showRulers && (
+              <>
+                <div
+                  className="ruler-top"
+                  title="向下拖出水平参考线"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    const gid = uid();
+                    const rect = surface.current.getBoundingClientRect();
+                    const updatePos = (ev) => {
+                      const pos = Math.max(
+                        4,
+                        Math.min(ph - 4, ((ev.clientY - rect.top) * ph) / rect.height),
+                      );
+                      updatePageGuides((cur) => [
+                        ...cur.filter((g) => g.id !== gid),
+                        { id: gid, axis: "y", pos },
+                      ]);
+                    };
+                    updatePos(e);
+                    const up = () => {
+                      window.removeEventListener("pointermove", updatePos);
+                      window.removeEventListener("pointerup", up);
+                    };
+                    window.addEventListener("pointermove", updatePos);
+                    window.addEventListener("pointerup", up);
+                  }}
+                />
+                <div
+                  className="ruler-left"
+                  title="向右拖出垂直参考线"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    const gid = uid();
+                    const rect = surface.current.getBoundingClientRect();
+                    const updatePos = (ev) => {
+                      const pos = Math.max(
+                        4,
+                        Math.min(pw - 4, ((ev.clientX - rect.left) * pw) / rect.width),
+                      );
+                      updatePageGuides((cur) => [
+                        ...cur.filter((g) => g.id !== gid),
+                        { id: gid, axis: "x", pos },
+                      ]);
+                    };
+                    updatePos(e);
+                    const up = () => {
+                      window.removeEventListener("pointermove", updatePos);
+                      window.removeEventListener("pointerup", up);
+                    };
+                    window.addEventListener("pointermove", updatePos);
+                    window.addEventListener("pointerup", up);
+                  }}
+                />
+                {pageGuides.map((g) => (
+                  <div
+                    key={g.id}
+                    className={"ruler-guide " + g.axis}
+                    title="拖动调整 · 双击删除参考线"
+                    style={
+                      g.axis === "x"
+                        ? { left: (g.pos / pw) * 100 + "%" }
+                        : { top: (g.pos / ph) * 100 + "%" }
+                    }
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      const rect = surface.current.getBoundingClientRect();
+                      const moveGuide = (ev) => {
+                        const pos =
+                          g.axis === "x"
+                            ? Math.max(4, Math.min(pw - 4, ((ev.clientX - rect.left) * pw) / rect.width))
+                            : Math.max(4, Math.min(ph - 4, ((ev.clientY - rect.top) * ph) / rect.height));
+                        updatePageGuides((cur) =>
+                          cur.map((item) =>
+                            item.id === g.id ? { ...item, pos } : item,
+                          ),
+                        );
+                      };
+                      const up = () => {
+                        window.removeEventListener("pointermove", moveGuide);
+                        window.removeEventListener("pointerup", up);
+                      };
+                      window.addEventListener("pointermove", moveGuide);
+                      window.addEventListener("pointerup", up);
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      updatePageGuides((cur) =>
+                        cur.filter((item) => item.id !== g.id),
+                      );
+                    }}
+                  />
+                ))}
+              </>
+            )}
             {missingBanner && (
               <div
                 className="missing-pdf-bar"
@@ -1908,6 +2079,11 @@ function App() {
               }
             />
           )}
+          <Btn
+            name="插入公式"
+            icon={SquareFunction}
+            onClick={() => setFormulaEdit({ initial: "", target: null })}
+          />
           {sel.length === 1 && sel[0].customData?.excalimath_latex ? (
             <Btn
               name="编辑公式"
@@ -1917,20 +2093,13 @@ function App() {
               编辑公式
             </Btn>
           ) : (
-            <>
-              <Btn
-                name="插入公式"
-                icon={SquareFunction}
-                onClick={() => setFormulaEdit({ initial: "", target: null })}
-              />
-              <Btn
-                name={sel.length ? "转公式" : "手写识别"}
-                onClick={recognize}
-                icon={ScanLine}
-              >
-                {sel.length ? "转公式" : "手写识别"}
-              </Btn>
-            </>
+            <Btn
+              name={sel.length ? "转公式" : "手写识别"}
+              onClick={recognize}
+              icon={ScanLine}
+            >
+              {sel.length ? "转公式" : "手写识别"}
+            </Btn>
           )}
         </div>
         <span className="size">

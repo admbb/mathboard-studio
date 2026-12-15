@@ -29,6 +29,8 @@ export const defaults = {
   threshold: 8,
   step: 20,
   structure: false,
+  pushDown: false,
+  reflow: false,
 };
 export type Settings = typeof defaults;
 export const paper = {
@@ -218,6 +220,7 @@ export const operations = {
   leftNotes: "左图右解",
   story: "分镜",
   single: "每页一图",
+  eqAlign: "公式等号对齐",
   link: "关联为整体",
   unlink: "解除关联",
 };
@@ -240,7 +243,51 @@ export type Result = {
   skipped: number;
   blocks: Box[];
   warnings: number;
+  reflow?: boolean;
+  margin?: number;
+  rowGap?: number;
 };
+
+export function estimateEqualsRatio(tex: string): number {
+  if (!tex || typeof tex !== "string") return 0.5;
+  let depth = 0;
+  let splitIdx = -1;
+  let opLen = 1;
+  const relCmds = ["\\leq", "\\geq", "\\neq", "\\approx", "\\equiv", "\\le", "\\ge", "\\ne"];
+  for (let i = 0; i < tex.length; i++) {
+    const ch = tex[i];
+    if (ch === "{") depth++;
+    else if (ch === "}") depth = Math.max(0, depth - 1);
+    else if (depth === 0) {
+      if (ch === "=" || ch === "<" || ch === ">") {
+        splitIdx = i;
+        opLen = 1;
+        break;
+      }
+      if (ch === "\\") {
+        const hit = relCmds.find((cmd) => tex.startsWith(cmd, i));
+        if (hit && !/[a-zA-Z]/.test(tex[i + hit.length] || "")) {
+          splitIdx = i;
+          opLen = hit.length;
+          break;
+        }
+      }
+    }
+  }
+  if (splitIdx < 0) return 0.5;
+  const weight = (s: string) =>
+    Math.max(
+      1,
+      s
+        .replace(/\\(?:d|t)?frac\s*/g, "")
+        .replace(/\\(?:left|right|sqrt|cdot|times|pm|mp|quad|qquad|,|;|!)/g, " ")
+        .replace(/\\[a-zA-Z]+/g, "xx")
+        .replace(/[{}^_\s\\]/g, "").length,
+    );
+  const leftW = weight(tex.slice(0, splitIdx));
+  const rightW = weight(tex.slice(splitIdx + opLen));
+  return Math.max(0.15, Math.min(0.85, (leftW + 0.5) / (leftW + rightW + 1)));
+}
 export function plan(
   scene: Element[],
   ids: string[],
@@ -270,6 +317,20 @@ export function plan(
           : selection;
   const active = new Set(moving.flatMap((g) => g.items.map((e) => e.id)));
   const fixed = scene.filter((e) => !active.has(e.id) && !e.customData?.nbPage);
+  const hardFixed = fixed.filter(
+    (e) =>
+      e.locked ||
+      e.frameId ||
+      e.boundElements?.length ||
+      e.startBinding ||
+      e.endBinding,
+  );
+  const softFixed = fixed.filter((e) => !hardFixed.includes(e));
+  const flowObstacles = new SpatialIndex(
+    (c.pushDown && flowOps.includes(op) ? hardFixed : fixed).map((e) =>
+      inset(bounds(e), e.type === "freedraw" ? e.strokeWidth * -2 : 0),
+    ),
+  );
   const obstacles = new SpatialIndex(
     fixed.map((e) =>
       inset(bounds(e), e.type === "freedraw" ? e.strokeWidth * -2 : 0),
@@ -359,6 +420,61 @@ export function plan(
     for (const g of moving) {
       place(g, axis === "x" ? cursor : g.b.x, axis === "y" ? cursor : g.b.y);
       cursor += g.b[dim] + gap;
+    }
+  } else if (op === "eqAlign") {
+    if (
+      moving.length < 2 ||
+      moving.some(
+        (g) =>
+          g.items.length !== 1 ||
+          typeof g.items[0].customData?.excalimath_latex !== "string",
+      )
+    )
+      throw Error("公式等号对齐仅适用于两个及以上独立公式");
+    moving.sort((a, b) => a.b.y - b.b.y || a.b.x - b.b.x);
+    const refRatio = estimateEqualsRatio(ref.items[0].customData.excalimath_latex);
+    const firstRatio = estimateEqualsRatio(
+      moving[0].items[0].customData.excalimath_latex,
+    );
+    let eqX =
+      c.anchor === "key"
+        ? ref.b.x + ref.b.width * refRatio
+        : c.anchor === "page" || c.anchor === "safe"
+          ? safe.x + safe.width * 0.45
+          : moving[0].b.x + moving[0].b.width * firstRatio;
+    if (paged) {
+      const minEqX = Math.max(
+        ...moving.map(
+          (g) =>
+            page.x +
+            g.b.width * estimateEqualsRatio(g.items[0].customData.excalimath_latex),
+        ),
+      );
+      const maxEqX = Math.min(
+        ...moving.map(
+          (g) =>
+            right(page) -
+            g.b.width *
+              (1 - estimateEqualsRatio(g.items[0].customData.excalimath_latex)),
+        ),
+      );
+      if (minEqX <= maxEqX) eqX = Math.max(minEqX, Math.min(maxEqX, eqX));
+    }
+    let cursorY = Math.max(safe.y, moving[0].b.y);
+    const totalH =
+      moving.reduce((s, g) => s + g.b.height, 0) +
+      (moving.length - 1) * c.rowGap;
+    if (paged && cursorY + totalH > bottom(safe) + 0.01) {
+      cursorY = Math.max(safe.y, bottom(safe) - totalH);
+    }
+    for (const g of moving) {
+      const r = estimateEqualsRatio(g.items[0].customData.excalimath_latex);
+      let x = eqX - g.b.width * r;
+      if (paged) {
+        x = Math.max(page.x, Math.min(right(page) - g.b.width, x));
+      }
+      place(g, x, cursorY);
+      cursorY += g.b.height + c.rowGap;
     }
   } else if (op === "center") {
     // Translate the selection as one block so relative positions survive centering.
@@ -477,7 +593,7 @@ export function plan(
         dest = { x, y, width: w, height: h + reserve };
         if (!p && (c.structure || paged)) {
           for (;;) {
-            const near = obstacles.query(inset(dest, -4));
+            const near = flowObstacles.query(inset(dest, -4));
             if (!near.length) break;
             const nextY = Math.max(...near.map(bottom)) + 5;
             if (!Number.isFinite(nextY) || nextY <= dest.y) break;
@@ -492,6 +608,42 @@ export function plan(
       place(g, dest.x, dest.y, k, p);
       heights[col] = bottom(dest) + c.rowGap;
       used++;
+    }
+    if (c.pushDown && softFixed.length) {
+      const p0Blocks = blocks.filter((b: any) => !b.p);
+      if (p0Blocks.length) {
+        const flowIdx = new SpatialIndex(p0Blocks);
+        const softMap = new Map<string, Element[]>();
+        for (const e of softFixed) {
+          const k = blockId(e);
+          if (!softMap.has(k)) softMap.set(k, []);
+          softMap.get(k).push(e);
+        }
+        const softGroups = [...softMap.values()]
+          .map((items) => ({ items, b: union(items.map(bounds)) }))
+          .sort((a, b) => a.b.y - b.b.y);
+        let minTriggerY = Infinity;
+        let shiftDown = 0;
+        for (const sg of softGroups) {
+          const hitFlow = flowIdx.query(inset(sg.b, -4));
+          if (hitFlow.length) {
+            minTriggerY = Math.min(minTriggerY, sg.b.y);
+            const needed = Math.max(...hitFlow.map(bottom)) + c.rowGap - sg.b.y;
+            shiftDown = Math.max(shiftDown, needed);
+          }
+        }
+        if (shiftDown > 0) {
+          for (const sg of softGroups) {
+            if (sg.b.y < minTriggerY - 0.01) continue;
+            if (paged && bottom(sg.b) + shiftDown > bottom(page) + 0.01)
+              throw Error("向下推移后超出当前页，请关闭推移或开启自动分页");
+            for (const e of sg.items) {
+              changes.set(e.id, modify(e, { y: e.y + shiftDown }));
+              pages.set(e.id, 0);
+            }
+          }
+        }
+      }
     }
   } else {
     for (const g of moving) {
@@ -522,6 +674,9 @@ export function plan(
     blocks,
     skipped: all.length - moving.length,
     warnings,
+    reflow: !!c.reflow,
+    margin: c.margin,
+    rowGap: c.rowGap,
   };
 }
 export function applyPlan(api: any, bookHost: any, r: Result, batch?: any[]) {
@@ -533,7 +688,8 @@ export function applyPlan(api: any, bookHost: any, r: Result, batch?: any[]) {
     ]);
   }
   const { book, page, commit, sheet } = bookHost;
-  const extra = [];
+  const pageIdx = book.pages.indexOf(page);
+  const buckets = new Map<number, Element[]>();
   const first = [];
   for (const e of batch
     ? [...page.items, ...batch.map((row) => row.element)]
@@ -544,29 +700,91 @@ export function applyPlan(api: any, bookHost: any, r: Result, batch?: any[]) {
       first.push(next);
       continue;
     }
-    while (extra.length < n) extra.push(sheet(page.paper));
-    const target = extra[n - 1];
-    target.items.push(
-      next.customData?.videoFrame
-        ? {
-            ...next,
-            customData: {
-              ...next.customData,
-              videoFrame: { ...next.customData.videoFrame, pageId: target.id },
-            },
-          }
-        : next,
-    );
+    if (!buckets.has(n)) buckets.set(n, []);
+    buckets.get(n)!.push(next);
   }
+
   const pages = book.pages.slice();
-  pages.splice(pages.indexOf(page), 1, { ...page, items: first }, ...extra);
+  pages[pageIdx] = { ...page, items: first };
+  const extra = [];
+  let cursorPageIdx = pageIdx + 1;
+  const sortedBuckets = [...buckets.entries()].sort((a, b) => a[0] - b[0]);
+
+  for (const [, bucketItems] of sortedBuckets) {
+    let placedIntoExisting = false;
+    if (r.reflow) {
+      const m = r.margin ?? 36;
+      const gap = Math.max(6, r.rowGap ?? 24);
+      while (cursorPageIdx < pages.length) {
+        const candidate = pages[cursorPageIdx];
+        const box = candidate.width && candidate.height
+          ? { x: 0, y: 0, width: candidate.width, height: candidate.height }
+          : paper;
+        const safeBox = inset(box, m);
+        const idx = new SpatialIndex(candidate.items.map(bounds));
+        const bGroup = union(bucketItems.map(bounds));
+        const slot = findSpace(idx, bGroup, safeBox, gap);
+        if (slot) {
+          const dx = slot.x - bGroup.x,
+            dy = slot.y - bGroup.y;
+          const updatedItems = bucketItems.map((it) => {
+            const shifted = { ...it, x: it.x + dx, y: it.y + dy };
+            return shifted.customData?.videoFrame
+              ? {
+                  ...shifted,
+                  customData: {
+                    ...shifted.customData,
+                    videoFrame: {
+                      ...shifted.customData.videoFrame,
+                      pageId: candidate.id,
+                    },
+                  },
+                }
+              : shifted;
+          });
+          pages[cursorPageIdx] = {
+            ...candidate,
+            items: [...candidate.items, ...updatedItems],
+          };
+          cursorPageIdx++;
+          placedIntoExisting = true;
+          break;
+        }
+        cursorPageIdx++;
+      }
+    }
+    if (!placedIntoExisting) {
+      const target = sheet(page.paper);
+      for (const next of bucketItems) {
+        target.items.push(
+          next.customData?.videoFrame
+            ? {
+                ...next,
+                customData: {
+                  ...next.customData,
+                  videoFrame: {
+                    ...next.customData.videoFrame,
+                    pageId: target.id,
+                  },
+                },
+              }
+            : next,
+        );
+      }
+      extra.push(target);
+    }
+  }
+
+  if (extra.length) {
+    pages.splice(pageIdx + 1, 0, ...extra);
+  }
   commit(
     {
       ...book,
       pages,
       active: first.some((e) => r.changes.has(e.id))
         ? page.id
-        : extra[0]?.id || page.id,
+        : extra[0]?.id || book.pages[pageIdx + 1]?.id || page.id,
     },
     first.filter((e) => r.changes.has(e.id)).map((e) => e.id),
   );

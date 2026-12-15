@@ -247,6 +247,91 @@ assert.notEqual(cloned[0].groupIds[0], "g1");
 assert.equal(cloned[0].groupIds[0], cloned[1].groupIds[0]);
 assert.equal(cloned[0].customData.layoutGroup, cloned[0].groupIds[0]);
 assert.equal(cloned[1].customData.layoutGroup, cloned[1].groupIds[0]);
+
+// Stage 3: multi-paper DragSnap, manual guides, snapResize, snapAngle, eqAlign, pushDown, reflow
+const a3Land = { x: 0, y: 0, width: (420 * 96) / 25.4, height: (297 * 96) / 25.4 };
+const snapA3 = new DragSnap(
+  [make(10, 400, 300, 180, 90)],
+  [],
+  defaults,
+  a3Land,
+  [{ axis: "x", pos: 620 }],
+);
+assert.equal(snapA3.move(make(11, 616, 100, 80, 50), 0, 0, 1).delta[0], 4);
+const resized = snapA3.snapResize(make(11, 100, 100, 100, 50), 178, 89, 1, "se");
+assert.equal(Math.round(resized.width), 180);
+assert.ok(resized.guides.some((g) => g.label.includes("等宽")));
+assert.equal(m.exports.snapAngle((14 * Math.PI) / 180), (15 * Math.PI) / 180);
+assert.equal(m.exports.snapAngle((22 * Math.PI) / 180), (22 * Math.PI) / 180);
+
+const eq1 = {
+  ...make(21, 100, 60, 120, 40),
+  customData: { excalimath_latex: "x=1" },
+};
+const eq2 = {
+  ...make(22, 80, 140, 260, 45),
+  customData: { excalimath_latex: "2x+3x-5=10" },
+};
+const eq3 = {
+  ...make(23, 210, 230, 140, 55),
+  customData: { excalimath_latex: "\\dfrac{x}{2}=7" },
+};
+const eqRes = plan([eq1, eq2, eq3], ["21", "22", "23"], "eqAlign", defaults, paper, true);
+assert.equal(eqRes.changes.get("21").customData.excalimath_latex, "x=1");
+assert.equal(eqRes.changes.get("22").customData.excalimath_latex, "2x+3x-5=10");
+assert.equal(eqRes.changes.get("23").customData.excalimath_latex, "\\dfrac{x}{2}=7");
+assert.ok(eqRes.changes.get("22").y > eqRes.changes.get("21").y);
+assert.ok(eqRes.changes.get("23").y > eqRes.changes.get("22").y);
+const ratio = m.exports.estimateEqualsRatio;
+const eqPos = [eq1, eq2, eq3].map((e) => {
+  const c = eqRes.changes.get(e.id);
+  return c.x + c.width * ratio(c.customData.excalimath_latex);
+});
+assert.ok(Math.abs(eqPos[0] - eqPos[1]) < 1 && Math.abs(eqPos[1] - eqPos[2]) < 1);
+
+// pushDown default false vs true
+const belowUnlocked = make(31, 180, 140, 200, 80);
+const belowLocked = { ...make(32, 620, 760, 100, 80), locked: true };
+const topImg = make(30, 60, 40, 400, 220);
+const noPush = plan([topImg, belowUnlocked, belowLocked], ["30"], "column", defaults, paper, true);
+assert.equal(noPush.changes.has("31"), false);
+const withPush = plan(
+  [topImg, belowUnlocked, belowLocked],
+  ["30"],
+  "column",
+  { ...defaults, pushDown: true },
+  paper,
+  true,
+);
+assert.ok(withPush.changes.has("31"));
+assert.ok(withPush.changes.get("31").y > belowUnlocked.y);
+assert.equal(withPush.changes.has("32"), false);
+
+// reflow into existing second page
+const p1Items = [
+  make(41, 40, 40, 600, 500),
+  { ...make(42, 40, 580, 600, 500), customData: { videoFrame: { time: 5, pageId: "pg1" } } },
+];
+const pg1 = { id: "pg1", paper: "空白", items: p1Items };
+const pg2 = { id: "pg2", paper: "空白", items: [make(43, 40, 40, 200, 100)] };
+let reflowResult;
+applyPlan(
+  api,
+  {
+    api,
+    book: { id: "b1", pages: [pg1, pg2], active: "pg1" },
+    page: pg1,
+    sheet: () => ({ id: "pg3", items: [] }),
+    commit: (next) => {
+      reflowResult = next;
+    },
+  },
+  plan(p1Items, ["41", "42"], "single", { ...defaults, reflow: true }, paper, true),
+);
+assert.equal(reflowResult.pages.length, 2);
+assert.equal(reflowResult.pages[1].items.length, 2);
+assert.equal(reflowResult.pages[1].items[1].customData.videoFrame.pageId, "pg2");
+
 console.log(
   "PASS",
   JSON.stringify({

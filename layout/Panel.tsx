@@ -110,8 +110,9 @@ export default function LayoutPanel({
   function open() {
     const scene = api.getSceneElements().slice(),
       a = api.getAppState();
-    const view = notebook
-      ? paper
+    const nb = latestNotebook.current;
+    const view = nb
+      ? nb.pageBox || paper
       : (() => {
           const g = geometry(api);
           return {
@@ -142,7 +143,7 @@ export default function LayoutPanel({
       a = api.getAppState(),
       nb = latestNotebook.current;
     const view = nb
-      ? paper
+      ? nb.pageBox || paper
       : (() => {
           const g = geometry(api);
           return {
@@ -354,8 +355,13 @@ export default function LayoutPanel({
   );
   const chosen = new Set(session?.ids || []);
   const selectable = session?.scene.filter((e) => chosen.has(e.id)) || [];
+  const canEqAlign =
+    selectable.length >= 2 &&
+    selectable.every(
+      (e) => typeof e.customData?.excalimath_latex === "string",
+    );
   const boxes = selectable.map(bounds);
-  const page = session?.view || paper;
+  const page = session?.view || notebook?.pageBox || paper;
   const preview = r ? r.blocks.filter((b) => (b.p || 0) === index) : boxes;
   const frame = inset(union([page, ...preview]), -18);
   const safe = inset(page, normalize(c).margin);
@@ -524,6 +530,7 @@ export default function LayoutPanel({
                           "dx",
                           "dy",
                           "center",
+                          ...(canEqAlign ? ["eqAlign"] : []),
                           "link",
                           "unlink",
                         ])
@@ -628,6 +635,8 @@ export default function LayoutPanel({
                     ])}
                     {notebook && check("paginate", "空间不足时自动分页")}
                     {check("structure", "结构化排列 · 避让并预留书写空间")}
+                    {check("pushDown", "允许推移下方未锁定对象")}
+                    {notebook && check("reflow", "溢流优先填入后续已有页")}
                     <small>
                       网格和瀑布流使用自定义列数。纸面始终避开未选内容。组合与笔迹只移动，不缩放。
                     </small>
