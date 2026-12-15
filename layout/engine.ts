@@ -289,8 +289,8 @@ export function plan(
       throw Error("布局尺寸无效");
     if (
       paged &&
-      (x < -0.01 ||
-        y < -0.01 ||
+      (x < page.x - 0.01 ||
+        y < page.y - 0.01 ||
         right(b) > right(page) + 0.01 ||
         bottom(b) > bottom(page) + 0.01)
     )
@@ -479,7 +479,9 @@ export function plan(
           for (;;) {
             const near = obstacles.query(inset(dest, -4));
             if (!near.length) break;
-            dest.y = Math.max(...near.map(bottom)) + 5;
+            const nextY = Math.max(...near.map(bottom)) + 5;
+            if (!Number.isFinite(nextY) || nextY <= dest.y) break;
+            dest.y = nextY;
           }
         }
         if (!paged || bottom(dest) <= bottom(safe) + 0.01) break;

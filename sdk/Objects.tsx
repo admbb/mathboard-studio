@@ -544,22 +544,28 @@ export default function Objects({
                       {[0.9, 1.1].map((k) => (
                         <button
                           key={k}
-                          onClick={() =>
+                          onClick={() => {
+                            const pw =
+                              notebook?.page?.width || (210 * 96) / 25.4;
+                            const ph =
+                              notebook?.page?.height || (297 * 96) / 25.4;
+                            const f = Math.max(
+                              24 / Math.min(shot.width, shot.height),
+                              Math.min(k, pw / shot.width, ph / shot.height),
+                            );
+                            const width = shot.width * f,
+                              height = shot.height * f;
+                            const x = Math.max(0, Math.min(pw - width, shot.x)),
+                              y = Math.max(0, Math.min(ph - height, shot.y));
                             tx(
                               api,
                               new Map([
-                                [
-                                  shot.id,
-                                  modify(shot, {
-                                    width: shot.width * k,
-                                    height: shot.height * k,
-                                  }),
-                                ],
+                                [shot.id, modify(shot, { x, y, width, height })],
                               ]),
                               [],
                               [shot],
-                            )
-                          }
+                            );
+                          }}
                         >
                           {k > 1 ? "放大" : "缩小"}
                         </button>
@@ -762,12 +768,38 @@ export default function Objects({
                         {[1.15, 1 / 1.15].map((k) => (
                           <button
                             key={k}
-                            onClick={() =>
-                              patch({
-                                width: item.width * k,
-                                height: item.height * k,
-                              })
-                            }
+                            onClick={() => {
+                              if (paper) {
+                                const pw =
+                                  notebook?.page?.width || (210 * 96) / 25.4;
+                                const ph =
+                                  notebook?.page?.height || (297 * 96) / 25.4;
+                                const f = Math.max(
+                                  24 / Math.min(item.width, item.height),
+                                  Math.min(
+                                    k,
+                                    pw / item.width,
+                                    ph / item.height,
+                                  ),
+                                );
+                                const width = item.width * f,
+                                  height = item.height * f;
+                                const x = Math.max(
+                                    0,
+                                    Math.min(pw - width, item.x),
+                                  ),
+                                  y = Math.max(
+                                    0,
+                                    Math.min(ph - height, item.y),
+                                  );
+                                patch({ x, y, width, height });
+                              } else {
+                                patch({
+                                  width: item.width * k,
+                                  height: item.height * k,
+                                });
+                              }
+                            }}
                           >
                             {k > 1 ? "放大" : "缩小"}
                           </button>

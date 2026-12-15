@@ -121,6 +121,11 @@ function media(c: Context) {
     },
     dispose() {
       if (el instanceof HTMLMediaElement) {
+        if (
+          Number.isFinite(el.currentTime) &&
+          Math.abs(el.currentTime - Number(c.data.state || 0)) > 0.1
+        )
+          c.save(el.currentTime);
         el.onpause = el.onseeked = null;
         el.pause();
       }

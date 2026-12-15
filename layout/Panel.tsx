@@ -57,6 +57,13 @@ function signature(el) {
       e.width,
       e.height,
       e.angle,
+      e.frameId || "",
+      e.containerId || "",
+      e.groupIds || [],
+      e.customData?.layoutGroup || "",
+      e.boundElements?.length || 0,
+      !!e.startBinding,
+      !!e.endBinding,
     ]),
   );
 }
@@ -78,8 +85,11 @@ export default function LayoutPanel({
     [sheet, P] = useState(0);
   const [trim, Trim] = useState(false),
     [num, Num] = useState(false),
-    [busy, Busy] = useState(false);
-  const prev = useRef("");
+    [busy, Busy] = useState(false),
+    [stale, setStale] = useState(false);
+  const prev = useRef(""),
+    latestNotebook = useRef(notebook);
+  latestNotebook.current = notebook;
   useEffect(() => {
     function check() {
       const state = api.getAppState(),
@@ -118,6 +128,7 @@ export default function LayoutPanel({
         : {}),
     });
     D({ scene, view, ids, version: signature(scene), page: notebook?.page.id });
+    setStale(false);
     K(ids[0] || "");
     E("");
     T(ids.length ? "align" : "settings");
@@ -125,10 +136,66 @@ export default function LayoutPanel({
     P(0);
     hideMenu?.();
   }
+  function refreshSession() {
+    if (!session) return;
+    const latestScene = api.getSceneElements().slice(),
+      a = api.getAppState(),
+      nb = latestNotebook.current;
+    const view = nb
+      ? paper
+      : (() => {
+          const g = geometry(api);
+          return {
+            x: g.cx - a.width / g.k / 2,
+            y: g.cy - a.height / g.k / 2,
+            width: a.width / g.k,
+            height: a.height / g.k,
+          };
+        })();
+    if (session.batch) {
+      const batchEls = session.batch.map(({ element, fileEntry }) =>
+        nb ? { ...element, url: fileEntry.dataURL } : element,
+      );
+      D({
+        ...session,
+        base: latestScene,
+        scene: [...latestScene, ...batchEls],
+        version: signature(latestScene),
+        page: nb?.page.id,
+        view,
+      });
+    } else {
+      const present = new Set(latestScene.map((e) => e.id));
+      const kept = session.ids.filter((id) => present.has(id));
+      D({
+        ...session,
+        scene: latestScene,
+        ids: kept,
+        version: signature(latestScene),
+        page: nb?.page.id,
+        view,
+      });
+      if (!kept.includes(key)) K(kept[0] || "");
+    }
+    setStale(false);
+    E("");
+    P(0);
+  }
   useEffect(() => {
     window.addEventListener("smart-layout", open);
     return () => window.removeEventListener("smart-layout", open);
   });
+  useEffect(() => {
+    if (!session) return;
+    const watch = () => {
+      const changed =
+        session.page !== latestNotebook.current?.page.id ||
+        session.version !== signature(api.getSceneElements());
+      setStale(changed);
+    };
+    watch();
+    return api.onChange?.(watch);
+  }, [api, session]);
   const result = useMemo(() => {
     if (!session || !op) return {};
     try {
@@ -182,12 +249,15 @@ export default function LayoutPanel({
   }
   async function apply() {
     try {
+      const nb = latestNotebook.current;
       if (api.getAppState().viewModeEnabled) throw Error("当前只读");
       if (
-        session.page !== notebook?.page.id ||
+        session.page !== nb?.page.id ||
         session.version !== signature(api.getSceneElements())
-      )
-        throw Error("页面已变化，请取消后重新选择");
+      ) {
+        setStale(true);
+        throw Error("页面已变化，请刷新预览或取消后重新选择");
+      }
       const next = normalize(c);
       if (session.batch) {
         if (!r) throw Error("请先选择排列方式");
@@ -198,12 +268,18 @@ export default function LayoutPanel({
             row.original,
           ]),
         );
-        if (session.version !== signature(api.getSceneElements()))
-          throw Error("内容已修改，请重新导入");
+        if (
+          api.getAppState().viewModeEnabled ||
+          session.page !== latestNotebook.current?.page.id ||
+          session.version !== signature(api.getSceneElements())
+        ) {
+          setStale(true);
+          throw Error("内容已修改，请刷新预览或重新导入");
+        }
       }
       localStorage.setItem("smart.layout", JSON.stringify(next));
-      if (r) applyPlan(api, notebook, r, session.batch);
-      if (!notebook && tab === "settings") {
+      if (r) applyPlan(api, latestNotebook.current, r, session.batch);
+      if (!latestNotebook.current && tab === "settings") {
         const a = api.getAppState();
         if (
           a.objectsSnapModeEnabled !== next.snap ||
@@ -461,15 +537,21 @@ export default function LayoutPanel({
                           onClick={async () => {
                             const e = selectable[0];
                             try {
+                              if (api.getAppState().viewModeEnabled)
+                                throw Error("当前只读");
                               const url = await get(
                                 "layout-original:" + e.fileId,
                               );
                               if (!url) throw Error("本机不存在原图");
                               if (
+                                api.getAppState().viewModeEnabled ||
+                                session.page !== latestNotebook.current?.page.id ||
                                 session.version !==
-                                signature(api.getSceneElements())
-                              )
-                                throw Error("原对象已修改");
+                                  signature(api.getSceneElements())
+                              ) {
+                                setStale(true);
+                                throw Error("原对象已修改，请刷新预览");
+                              }
                               const { originalWidth: w, originalHeight: h } =
                                 e.customData.layoutImage;
                               const k = Math.min(e.width / w, e.height / h);
@@ -747,16 +829,33 @@ export default function LayoutPanel({
                   ? "正在处理…"
                   : error ||
                     result.msg ||
-                    (r
-                      ? operations[op] +
-                        " · " +
-                        r.changes.size +
-                        " 项" +
-                        (max ? " · 新增 " + max + " 页" : "") +
-                        (r.skipped ? " · 已保护 " + r.skipped + " 组" : "") +
-                        (r.warnings ? " · 与已有内容重叠" : "")
-                      : "请先预览，再应用")}
+                    (stale
+                      ? "协作或画布内容已变更，请先刷新预览"
+                      : r
+                        ? operations[op] +
+                          " · " +
+                          r.changes.size +
+                          " 项" +
+                          (max ? " · 新增 " + max + " 页" : "") +
+                          (r.skipped ? " · 已保护 " + r.skipped + " 组" : "") +
+                          (r.warnings ? " · 与已有内容重叠" : "")
+                        : "请先预览，再应用")}
               </span>
+              {stale && (
+                <button disabled={busy} onClick={refreshSession}>
+                  刷新预览
+                </button>
+              )}
+              {notebook &&
+                !c.paginate &&
+                result.msg?.includes("自动分页") && (
+                  <button
+                    disabled={busy}
+                    onClick={() => config({ paginate: true })}
+                  >
+                    开启自动分页
+                  </button>
+                )}
               <button
                 disabled={busy || (!r && tab !== "settings")}
                 onClick={apply}

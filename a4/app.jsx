@@ -2,7 +2,7 @@ import { DragSnap, paintGuides } from "../layout/snap";
 import { prefs as layoutPrefs, blockId } from "../layout/engine";
 import Objects from "../sdk/Objects";
 import Switch from "../studio/Switch";
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import { get } from "idb-keyval";
 import {
@@ -280,14 +280,40 @@ function App() {
   }
   function add(copy = false) {
     const a = doc.pages.slice(),
-      p = copy
-        ? {
-            ...page,
+      nextId = uid(),
+      groups = new Map(),
+      remap = (g) => {
+        if (!groups.has(g)) groups.set(g, uid());
+        return groups.get(g);
+      };
+    const p = copy
+      ? {
+          ...page,
+          id: nextId,
+          star: false,
+          items: page.items.map((e) => ({
+            ...e,
             id: uid(),
-            star: false,
-            items: page.items.map((e) => ({ ...e, id: uid() })),
-          }
-        : sheet(page.paper);
+            groupIds: (e.groupIds || []).map(remap),
+            customData: e.customData
+              ? {
+                  ...e.customData,
+                  ...(e.customData.layoutGroup
+                    ? { layoutGroup: remap(e.customData.layoutGroup) }
+                    : {}),
+                  ...(e.customData.videoFrame
+                    ? {
+                        videoFrame: {
+                          ...e.customData.videoFrame,
+                          pageId: nextId,
+                        },
+                      }
+                    : {}),
+                }
+              : e.customData,
+          })),
+        }
+      : sheet(page.paper);
     a.splice(idx + 1, 0, p);
     commit({ ...doc, pages: a, active: p.id });
     if (innerWidth < 760) R(false);
@@ -313,43 +339,66 @@ function App() {
     O(false);
     if (innerWidth < 760) R(false);
   }
-  const api = {
-    outline,
-    getSceneElements: () => page.items,
-    getSceneElementsIncludingDeleted: () => page.items,
-    getAppState: () => ({
-      selectedElementIds: Object.fromEntries(ids.map((i) => [i, true])),
+  const apiRef = useRef({}),
+    listeners = useRef(new Set());
+  apiRef.current = { page, ids, change };
+  const api = useMemo(
+    () => ({
+      outline,
+      getSceneElements: () => apiRef.current.page?.items || [],
+      getSceneElementsIncludingDeleted: () => apiRef.current.page?.items || [],
+      getAppState: () => ({
+        selectedElementIds: Object.fromEntries(
+          apiRef.current.ids.map((i) => [i, true]),
+        ),
+        viewModeEnabled: false,
+      }),
+      getFiles: () =>
+        Object.fromEntries(
+          (apiRef.current.page?.items || [])
+            .filter((e) => e.fileId)
+            .map((e) => [e.fileId, { dataURL: e.url }]),
+        ),
+      addFiles: (rows) => {
+        for (const f of rows) files.current[f.id] = f.dataURL;
+      },
+      onChange: (fn) => {
+        listeners.current.add(fn);
+        return () => listeners.current.delete(fn);
+      },
+      updateScene: ({ elements, appState }) => {
+        const cur = apiRef.current.page?.items || [];
+        const chosen = Object.keys(appState?.selectedElementIds || {}).filter(
+          (k) => appState.selectedElementIds[k],
+        );
+        if (elements) {
+          const items = elements
+            .filter((e) => !e.isDeleted)
+            .map((e) =>
+              (e.fileId && !e.url) || files.current[e.fileId]
+                ? { ...e, url: files.current[e.fileId] || e.url }
+                : e,
+            );
+          apiRef.current.change({ items }, chosen);
+          files.current = {};
+        } else {
+          const chosenIds = new Set(chosen),
+            keys = new Set(
+              cur.filter((e) => chosenIds.has(e.id)).map(blockId),
+            );
+          I(cur.filter((e) => keys.has(blockId(e))).map((e) => e.id));
+        }
+      },
     }),
-    getFiles: () =>
-      Object.fromEntries(
-        page.items
-          .filter((e) => e.fileId)
-          .map((e) => [e.fileId, { dataURL: e.url }]),
-      ),
-    addFiles: (rows) => {
-      for (const f of rows) files.current[f.id] = f.dataURL;
-    },
-    updateScene: ({ elements, appState }) => {
-      const chosen = Object.keys(appState?.selectedElementIds || {});
-      if (elements) {
-        const items = elements
-          .filter((e) => !e.isDeleted)
-          .map((e) =>
-            (e.fileId && !e.url) || files.current[e.fileId]
-              ? { ...e, url: files.current[e.fileId] || e.url }
-              : e,
-          );
-        change({ items }, chosen);
-        files.current = {};
-      } else {
-        const chosenIds = new Set(chosen),
-          keys = new Set(
-            page.items.filter((e) => chosenIds.has(e.id)).map(blockId),
-          );
-        I(page.items.filter((e) => keys.has(blockId(e))).map((e) => e.id));
-      }
-    },
-  };
+    [],
+  );
+  useEffect(() => {
+    for (const fn of listeners.current) {
+      try {
+        fn();
+      } catch {}
+    }
+  }, [page, ids]);
   function put(tex, svg, w, h, old = null) {
     const k = Math.min(1, (W - 48) / w, (H - 48) / h);
     const { element, fileEntry } = createImageElement({
@@ -649,24 +698,53 @@ function App() {
             }}
             transfer={(item, to) => {
               if (to === page.id) return;
-              const moved = doc.pages
-                .find((p) => p.id === to)
-                .items.some((e) => e.id === item.id)
-                ? { ...item, id: uid() }
-                : item;
+              const targetPage = doc.pages.find((p) => p.id === to);
+              if (!targetPage) return;
+              const grp = item.customData?.layoutGroup;
+              const siblings = grp
+                ? page.items.filter((e) => e.customData?.layoutGroup === grp)
+                : [item];
+              const moveAll = siblings.every((e) => !e.locked);
+              const moving = moveAll ? siblings : [item];
+              const movingIds = new Set(moving.map((e) => e.id));
+              const existingIds = new Set(targetPage.items.map((e) => e.id));
+              const movedItems = moving.map((e) => ({
+                ...(existingIds.has(e.id) ? { ...e, id: uid() } : e),
+                ...(e.customData
+                  ? {
+                      customData: {
+                        ...e.customData,
+                        ...(!moveAll && e.customData.layoutGroup
+                          ? { layoutGroup: null }
+                          : {}),
+                        ...(e.customData.videoFrame
+                          ? {
+                              videoFrame: {
+                                ...e.customData.videoFrame,
+                                pageId: to,
+                              },
+                            }
+                          : {}),
+                      },
+                    }
+                  : {}),
+              }));
               commit(
                 {
                   ...doc,
                   active: to,
                   pages: doc.pages.map((p) =>
                     p === page
-                      ? { ...p, items: p.items.filter((e) => e.id !== item.id) }
+                      ? {
+                          ...p,
+                          items: p.items.filter((e) => !movingIds.has(e.id)),
+                        }
                       : p.id === to
-                        ? { ...p, items: [...p.items, moved] }
+                        ? { ...p, items: [...p.items, ...movedItems] }
                         : p,
                   ),
                 },
-                [moved.id],
+                movedItems.map((e) => e.id),
               );
             }}
           />

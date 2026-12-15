@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const code = require("esbuild").buildSync({
   stdin: {
     contents:
-      'export * from "./layout/engine";export * from "./layout/snap";export {insertFrames} from "./sdk/capture"',
+      'export * from "./layout/engine";export * from "./layout/snap";export {insertFrames} from "./sdk/capture";export {clones} from "./notebook/model"',
     resolveDir: process.cwd(),
   },
   platform: "node",
@@ -23,6 +23,7 @@ const {
   DragSnap,
   insertFrames,
   applyPlan,
+  clones,
 } = m.exports;
 function make(i, x, y, width = 100, height = 60) {
   return {
@@ -217,6 +218,35 @@ const result = plan(
   true,
 );
 assert.equal(result.changes.size, 10000);
+// Stage 1 additions: non-origin page bounds & clones layoutGroup remapping
+const offsetPage = { x: 1000, y: 200, width: paper.width, height: paper.height };
+const offsetEls = [make(1, 1060, 260), make(2, 1300, 340, 120, 80)];
+const offsetLeft = plan(offsetEls, ["1", "2"], "left", defaults, offsetPage, true, "1");
+assert.equal(offsetLeft.changes.get("1").x, 1060);
+assert.equal(offsetLeft.changes.get("2").x, 1060);
+const offsetGrid = plan(offsetEls, ["1", "2"], "grid", defaults, offsetPage, true);
+assert.ok(offsetGrid.changes.get("1").x >= 1035.99 && offsetGrid.changes.get("1").y >= 235.99);
+const cloned = clones(
+  [
+    {
+      ...a,
+      groupIds: ["g1"],
+      customData: { layoutGroup: "g1", videoFrame: { time: 3, pageId: "p1" } },
+    },
+    {
+      ...b,
+      groupIds: ["g1"],
+      customData: { layoutGroup: "g1" },
+    },
+  ],
+  10,
+  20,
+);
+assert.notEqual(cloned[0].id, a.id);
+assert.notEqual(cloned[0].groupIds[0], "g1");
+assert.equal(cloned[0].groupIds[0], cloned[1].groupIds[0]);
+assert.equal(cloned[0].customData.layoutGroup, cloned[0].groupIds[0]);
+assert.equal(cloned[1].customData.layoutGroup, cloned[1].groupIds[0]);
 console.log(
   "PASS",
   JSON.stringify({

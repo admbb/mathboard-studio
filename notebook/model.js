@@ -203,7 +203,11 @@ export function makePage(spec, width, height) {
 }
 export function clones(items, dx, dy) {
   const ids = new Map(items.map((e) => [e.id, uid()])),
-    groups = new Map();
+    groups = new Map(),
+    remap = (g) => {
+      if (!groups.has(g)) groups.set(g, uid());
+      return groups.get(g);
+    };
   return items.map((e) => ({
     ...e,
     x: e.x + dx,
@@ -213,10 +217,17 @@ export function clones(items, dx, dy) {
     version: 1,
     updated: Date.now(),
     versionNonce: Math.floor(Math.random() * 2e9),
-    groupIds: e.groupIds.map((g) => {
-      if (!groups.has(g)) groups.set(g, uid());
-      return groups.get(g);
-    }),
+    groupIds: (e.groupIds || []).map(remap),
+    ...(e.customData
+      ? {
+          customData: {
+            ...e.customData,
+            ...(e.customData.layoutGroup
+              ? { layoutGroup: remap(e.customData.layoutGroup) }
+              : {}),
+          },
+        }
+      : {}),
     frameId: ids.get(e.frameId) || null,
     containerId: ids.get(e.containerId) || null,
     boundElements:
