@@ -7,6 +7,7 @@ export type Resource = {
   type: string;
   asset?: string;
   bridge?: boolean;
+  category?: string;
 };
 export type ObjectData = Resource & {
   schemaVersion: 1;

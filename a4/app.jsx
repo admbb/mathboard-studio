@@ -603,27 +603,34 @@ function App() {
   useEffect(() => {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 2500);
-    fetch("/api/calc/health", { signal: ctl.signal })
+    fetch("/a4-health", { signal: ctl.signal })
       .then((r) => {
-        if (r.ok) setCalcReady(true);
-      })
-      .catch(() => {});
+        if (!r.ok || r.headers.get("x-mathboard-a4") !== "2") return;
+        fetch("/api/calc/health", { signal: ctl.signal })
+          .then((cr) => {
+            if (cr.ok) setCalcReady(true);
+          })
+          .catch(() => {});
 
-    let candidate = "";
-    if (
-      window.location.hostname === "127.0.0.1" ||
-      window.location.hostname === "localhost"
-    ) {
-      const qp = new URLSearchParams(window.location.search).get("ggb") || "";
-      candidate = /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(qp)
-        ? qp
-        : "http://127.0.0.1:5003";
-    } else {
-      candidate = "https://192.168.100.82:5445";
-    }
-    fetch(candidate + "/health", { signal: ctl.signal })
-      .then((r) => {
-        if (r.ok) setGeoOrigin(candidate);
+        let candidate = "";
+        let geoHealthUrl = "/api/geo-health";
+        if (
+          window.location.hostname === "127.0.0.1" ||
+          window.location.hostname === "localhost"
+        ) {
+          const qp = new URLSearchParams(window.location.search).get("ggb") || "";
+          const m = qp.match(/^http:\/\/127\.0\.0\.1:(\d{1,5})$/);
+          candidate = m ? qp : "http://127.0.0.1:5003";
+          geoHealthUrl += "?port=" + (m ? m[1] : "5003");
+        } else {
+          candidate = "https://192.168.100.82:5445";
+        }
+        fetch(geoHealthUrl, { signal: ctl.signal })
+          .then((gr) => (gr.ok ? gr.json() : null))
+          .then((data) => {
+            if (data?.ok) setGeoOrigin(candidate);
+          })
+          .catch(() => {});
       })
       .catch(() => {});
 

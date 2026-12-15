@@ -38,7 +38,54 @@ async function handler(req, res) {
   res.setHeader("Referrer-Policy", "same-origin");
   res.setHeader("X-Frame-Options", "DENY");
   const file = req.url.split("?")[0].slice(1) || "index.html";
-  if (file === "a4-health") return res.end("MathBoard A4");
+  if (file === "a4-health") {
+    res.setHeader("X-MathBoard-A4", "2");
+    return res.end("MathBoard A4");
+  }
+  if (file === "api/geo-health" && req.method === "GET") {
+    const qPort = Number(
+      new URL(req.url, "http://127.0.0.1").searchParams.get("port") || 5003,
+    );
+    const probePort =
+      local && Number.isInteger(qPort) && qPort >= 1024 && qPort <= 65535
+        ? qPort
+        : 5003;
+    const expectedAncestor = local
+      ? "http://" + authority
+      : "http://192.168.100.82:5080";
+    const up = http.request(
+      {
+        hostname: "127.0.0.1",
+        port: probePort,
+        method: "HEAD",
+        path: "/frame.html",
+        headers: { host: "127.0.0.1:" + probePort },
+        timeout: 2000,
+      },
+      (r) => {
+        r.resume();
+        const csp = String(r.headers["content-security-policy"] || "");
+        const ok = r.statusCode === 200 && csp.includes(expectedAncestor);
+        if (!res.writableEnded) {
+          res.writeHead(200, {
+            "Content-Type": "application/json; charset=utf-8",
+          });
+          res.end(JSON.stringify({ ok }));
+        }
+      },
+    );
+    up.on("timeout", () => up.destroy());
+    up.on("error", () => {
+      if (!res.writableEnded) {
+        res.writeHead(200, {
+          "Content-Type": "application/json; charset=utf-8",
+        });
+        res.end(JSON.stringify({ ok: false }));
+      }
+    });
+    up.end();
+    return;
+  }
   if (file.startsWith("api/ocr/")) return proxy(req, res, authority);
   if (file.startsWith("api/calc/")) return calcProxy(req, res, authority);
   if (!["GET", "HEAD"].includes(req.method)) return end(405);

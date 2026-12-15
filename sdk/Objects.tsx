@@ -1,13 +1,20 @@
 import LayoutPanel from "../layout/Panel";
 import Video from "./Video";
 import { stamp } from "./capture";
-import { backup, restore, exportLink } from "./portable";
+import {
+  backup,
+  restore,
+  exportLink,
+  exportLib,
+  exportMathObject,
+  importMathObject,
+} from "./portable";
 import { detect, storeFile } from "./media";
 import React, { useState, useEffect, useRef, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import { getStroke } from "perfect-freehand";
 import { PlusCircle } from "lucide-react";
-import { get, update } from "idb-keyval";
+import { get, set, update, keys } from "idb-keyval";
 import {
   plugins,
   geometry,
@@ -140,7 +147,8 @@ function Runtime({ id, data, mode, save, erase, retry, snap }) {
     inst = useRef<Instance>(),
     latest = useRef(save);
   latest.current = save;
-  const [status, S] = useState("正在加载…");
+  const [status, S] = useState("正在加载…"),
+    [missing, setMissing] = useState(false);
   useEffect(() => {
     let alive = true,
       blob = "",
@@ -156,11 +164,15 @@ function Runtime({ id, data, mode, save, erase, retry, snap }) {
       inst.current?.resize?.(root.clientWidth, root.clientHeight),
     );
     async function load() {
+      if (alive) setMissing(false);
       let source: string;
       if (data.asset) {
         const file = await get("mo:file:" + data.asset);
         if (!alive) return;
-        if (!(file instanceof Blob)) throw Error("当前设备缺少原文件");
+        if (!(file instanceof Blob)) {
+          setMissing(true);
+          throw Error("当前设备缺少原文件");
+        }
         source = blob = URL.createObjectURL(file);
       } else source = validate(data.url);
       inst.current = plugins.get(data.type)!.mount({
@@ -215,7 +227,39 @@ function Runtime({ id, data, mode, save, erase, retry, snap }) {
       )}
       {status && (
         <div className="mo-alert">
-          {status} <button onClick={retry}>重试</button>
+          <span>{status}</span>
+          <div className="mo-alert-actions">
+            {missing && data.asset && (
+              <label className="mo-relink">
+                重新关联本机文件
+                <input
+                  hidden
+                  type="file"
+                  accept=".html,.htm,.gif,.apng,.png,.jpg,.jpeg,.svg,.avif,.webp,.mp3,.wav,.m4a,.aac,.mp4,.mov,.webm,.ogg"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!f) return;
+                    const kind = detect(f.name);
+                    if (
+                      kind === "web" ||
+                      kind !== data.type ||
+                      !f.type.startsWith(
+                        data.type === "html" ? "text/html" : data.type + "/",
+                      )
+                    ) {
+                      S("文件类型不匹配，请选择对应原文件");
+                      return;
+                    }
+                    await set("mo:file:" + data.asset, f);
+                    setMissing(false);
+                    retry();
+                  }}
+                />
+              </label>
+            )}
+            <button onClick={retry}>重试</button>
+          </div>
         </div>
       )}
     </>
@@ -263,6 +307,8 @@ export default function Objects({
     [version, V] = useState(0),
     [list, L] = useState<Resource[]>([]),
     [query, Q] = useState(""),
+    [category, setCategory] = useState("全部"),
+    [cachedCount, setCachedCount] = useState(0),
     [editing, J] = useState(false);
   const snap = useRef(null);
   const box = useRef<HTMLDivElement>(null),
@@ -317,6 +363,11 @@ export default function Objects({
     get(key)
       .then((v) => L(v || []))
       .catch(() => E("资源库读取失败"));
+    keys()
+      .then((ks) =>
+        setCachedCount(ks.filter((k) => String(k).startsWith("mo:file:")).length),
+      )
+      .catch(() => {});
   }, [dialog]);
   useLayoutEffect(() => {
     if (!item || !d) return;
@@ -421,6 +472,7 @@ export default function Objects({
     E("");
     J(edit);
     Q("");
+    setCategory("全部");
     F(
       edit
         ? {
@@ -429,6 +481,7 @@ export default function Objects({
             title: d.title,
             bridge: d.bridge,
             asset: d.asset,
+            category: d.category || "",
           }
         : empty,
     );
@@ -436,6 +489,7 @@ export default function Objects({
   }
   function resource(raw) {
     const url = raw.asset ? "" : validate(raw.url.trim());
+    const cat = typeof raw.category === "string" ? raw.category.trim().slice(0, 32) : "";
     return {
       type: raw.type,
       url,
@@ -444,6 +498,7 @@ export default function Objects({
         (url ? new URL(url).hostname : "本机文件"),
       bridge: !!raw.bridge,
       asset: raw.asset,
+      ...(cat ? { category: cat } : {}),
     };
   }
   async function insert(raw, collect = false) {
@@ -546,9 +601,13 @@ export default function Objects({
                           key={k}
                           onClick={() => {
                             const pw =
-                              notebook?.page?.width || (210 * 96) / 25.4;
+                              notebook?.pageBox?.width ||
+                              notebook?.page?.width ||
+                              (210 * 96) / 25.4;
                             const ph =
-                              notebook?.page?.height || (297 * 96) / 25.4;
+                              notebook?.pageBox?.height ||
+                              notebook?.page?.height ||
+                              (297 * 96) / 25.4;
                             const f = Math.max(
                               24 / Math.min(shot.width, shot.height),
                               Math.min(k, pw / shot.width, ph / shot.height),
@@ -724,6 +783,14 @@ export default function Objects({
                         重新加载
                       </button>
                     )}
+                    <button
+                      onClick={() => {
+                        exportMathObject(item, d).catch((e) => alert(e.message));
+                        B(false);
+                      }}
+                    >
+                      导出 .mathobject
+                    </button>
                     {!d.asset && d.url && (
                       <button
                         onClick={() => {
@@ -771,9 +838,13 @@ export default function Objects({
                             onClick={() => {
                               if (paper) {
                                 const pw =
-                                  notebook?.page?.width || (210 * 96) / 25.4;
+                                  notebook?.pageBox?.width ||
+                                  notebook?.page?.width ||
+                                  (210 * 96) / 25.4;
                                 const ph =
-                                  notebook?.page?.height || (297 * 96) / 25.4;
+                                  notebook?.pageBox?.height ||
+                                  notebook?.page?.height ||
+                                  (297 * 96) / 25.4;
                                 const f = Math.max(
                                   24 / Math.min(item.width, item.height),
                                   Math.min(
@@ -974,6 +1045,13 @@ export default function Objects({
                     onChange={(e) => F({ ...draft, title: e.target.value })}
                   />
                 </div>
+                <input
+                  aria-label="资源分类"
+                  placeholder="分类（可选，如：函数、立体几何）"
+                  maxLength={32}
+                  value={draft.category || ""}
+                  onChange={(e) => F({ ...draft, category: e.target.value })}
+                />
                 {plugins.get(draft.type)?.capabilities.includes("bridge") && (
                   <label>
                     <input
@@ -1009,11 +1087,27 @@ export default function Objects({
                   <strong>本机资源中心</strong>
                   <input
                     aria-label="搜索资源"
-                    placeholder="搜索名称或网址"
+                    placeholder="搜索名称、网址或分类"
                     value={query}
                     onChange={(e) => Q(e.target.value)}
                   />
                 </div>
+                <small>本机已缓存文件 · {cachedCount} 个（按需保留，不自动清理）</small>
+                {list.some((x) => x.category) && (
+                  <div className="mo-chips">
+                    {["全部", ...new Set(list.map((x) => x.category).filter(Boolean))].map(
+                      (cat) => (
+                        <button
+                          key={cat}
+                          aria-pressed={category === cat}
+                          onClick={() => setCategory(cat)}
+                        >
+                          {cat}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                )}
                 {api.getSceneElements().some((e) => e.locked && dataOf(e)) && (
                   <strong>当前页已锁定对象</strong>
                 )}
@@ -1039,15 +1133,20 @@ export default function Objects({
                 <details>
                   <summary>链接备份与批量恢复</summary>
                   <small>
-                    仅包含收藏的网址及配置，不含本机文件。恢复时同地址会更新。
+                    链接清单与 .mathobjectlib 含收藏网址及分类；单对象导出 .mathobject 可跨设备离线恢复本机文件与状态。
                   </small>
                   {list.some((x) => !x.asset) && (
-                    <button onClick={() => backup(list)}>导出链接清单</button>
+                    <div className="mo-backup-row">
+                      <button onClick={() => backup(list)}>导出链接清单</button>
+                      <button onClick={() => exportLib(list)}>
+                        导出 .mathobjectlib
+                      </button>
+                    </div>
                   )}
                   <input
                     type="file"
                     aria-label="恢复链接清单"
-                    accept=".json"
+                    accept=".json,.mathobjectlib"
                     onChange={async (e) => {
                       const f = e.target.files?.[0];
                       if (!f) return;
@@ -1067,17 +1166,71 @@ export default function Objects({
                       }
                     }}
                   />
+                  <label className="mo-pkg-import">
+                    导入 .mathobject 交互对象包
+                    <input
+                      hidden
+                      type="file"
+                      aria-label="导入交互对象包"
+                      accept=".mathobject,.json"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!f) return;
+                        loaded(false);
+                        try {
+                          const pkg = await importMathObject(f);
+                          const { cx, cy } = geometry(api, surface?.current);
+                          const pw = paper
+                            ? notebook?.pageBox?.width ||
+                              notebook?.page?.width ||
+                              (210 * 96) / 25.4
+                            : Infinity;
+                          const ph = paper
+                            ? notebook?.pageBox?.height ||
+                              notebook?.page?.height ||
+                              (297 * 96) / 25.4
+                            : Infinity;
+                          const k = Math.min(
+                            1,
+                            (pw - 24) / pkg.width,
+                            (ph - 24) / pkg.height,
+                          );
+                          const w = pkg.width * k;
+                          const h = pkg.height * k;
+                          if (paper) select("rect");
+                          else api.setActiveTool({ type: "selection" });
+                          write(api, pkg.data, {
+                            width: w,
+                            height: h,
+                            x: Math.max(0, cx - w / 2),
+                            y: Math.max(0, cy - h / 2),
+                          });
+                          D(false);
+                        } catch (err) {
+                          E(err.message || "导入交互对象包失败");
+                        } finally {
+                          loaded(true);
+                        }
+                      }}
+                    />
+                  </label>
                 </details>
                 {!list.length && <small>还没有收藏的资源</small>}
                 {list
-                  .filter((x) =>
-                    (x.title + x.url)
+                  .filter((x) => {
+                    if (category !== "全部" && x.category !== category)
+                      return false;
+                    return (x.title + " " + x.url + " " + (x.category || ""))
                       .toLowerCase()
-                      .includes(query.toLowerCase()),
-                  )
+                      .includes(query.toLowerCase());
+                  })
                   .map((x) => (
                     <div key={x.url || x.asset}>
-                      <button onClick={() => F(x)}>{x.title}</button>
+                      <button onClick={() => F(x)}>
+                        {x.title}
+                        {x.category ? " · " + x.category : ""}
+                      </button>
                       <button
                         onClick={async () => {
                           try {

@@ -198,6 +198,33 @@ body[data-video="side"] footer {
   max-height: 100%;
   object-fit: contain;
 }
+.vc-undo-bar {
+  justify-content: space-between;
+  background: var(--vc-soft);
+  border-radius: 9px;
+  padding: 4px 8px !important;
+}
+.vc-subcrop {
+  border: 1px solid var(--vc-rule);
+  border-radius: 10px;
+  padding: 6px;
+  margin-bottom: 6px;
+  background: var(--vc-soft);
+}
+.vc-subcrop-box {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+}
+.vc-subcrop-box img {
+  display: block;
+  max-width: 100% !important;
+  max-height: 180px !important;
+  pointer-events: none;
+}
 .vc-time {
   font: 12px monospace;
   min-height: 22px;

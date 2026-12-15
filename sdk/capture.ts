@@ -84,6 +84,32 @@ export async function bitmap(id: string) {
   if (!(b instanceof Blob)) throw Error("没有找到截图原件");
   return b;
 }
+async function thumbLuma(src: HTMLCanvasElement | Blob): Promise<Uint8Array> {
+  const c = document.createElement("canvas");
+  c.width = 32;
+  c.height = 18;
+  try {
+    const g = c.getContext("2d")!;
+    if (src instanceof HTMLCanvasElement) {
+      g.drawImage(src, 0, 0, 32, 18);
+    } else {
+      await drawBlob(src, (im) => {
+        g.drawImage(im, 0, 0, 32, 18);
+      });
+    }
+    const data = g.getImageData(0, 0, 32, 18).data;
+    const out = new Uint8Array(32 * 18);
+    for (let i = 0; i < out.length; i++) {
+      const o = i * 4;
+      out[i] = Math.round(
+        0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2],
+      );
+    }
+    return out;
+  } finally {
+    c.width = c.height = 0;
+  }
+}
 export async function capture(
   video: HTMLVideoElement,
   clip: Clip,
@@ -142,6 +168,10 @@ export async function capture(
           const v = new Uint8Array(z);
           if (new Uint8Array(a).every((x, i) => x === v[i])) return null;
         }
+        const [la, lb] = await Promise.all([thumbLuma(c), thumbLuma(old)]);
+        let sum = 0;
+        for (let i = 0; i < la.length; i++) sum += Math.abs(la[i] - lb[i]);
+        if (sum / la.length < 1.8) return null;
       }
       await set(blobKey(rec.id), b);
     } finally {
@@ -157,6 +187,48 @@ export async function capture(
     throw e;
   }
   return rec;
+}
+export async function cropFrame(rec: Frame, norm: Rect): Promise<Frame> {
+  const b = await bitmap(rec.id);
+  return drawBlob(b, async (im) => {
+    const cx = Math.max(
+      0,
+      Math.min(im.width - 1, Math.round(norm.x * im.width)),
+    );
+    const cy = Math.max(
+      0,
+      Math.min(im.height - 1, Math.round(norm.y * im.height)),
+    );
+    const cw = Math.min(im.width - cx, Math.round(norm.w * im.width));
+    const ch = Math.min(im.height - cy, Math.round(norm.h * im.height));
+    if (cw < 4 || ch < 4) throw Error("裁剪区域过小，请重新框选");
+    const c = document.createElement("canvas");
+    c.width = cw;
+    c.height = ch;
+    try {
+      c.getContext("2d")!.drawImage(im, cx, cy, cw, ch, 0, 0, cw, ch);
+      const nextBlob = await encode(c);
+      const next: Frame = {
+        ...rec,
+        id: uid(),
+        crop: { x: rec.crop.x + cx, y: rec.crop.y + cy, w: cw, h: ch },
+        created: Date.now(),
+        bookmark: false,
+      };
+      await set(blobKey(next.id), nextBlob);
+      try {
+        await update(recordKey(rec.clip), (v: Frame[] = []) =>
+          [...v, next].sort((a, b) => a.time - b.time),
+        );
+      } catch (err) {
+        await del(blobKey(next.id));
+        throw err;
+      }
+      return next;
+    } finally {
+      c.width = c.height = 0;
+    }
+  });
 }
 export async function downloadFrame(rec: Frame, jpeg = false) {
   let b = await bitmap(rec.id);
@@ -219,11 +291,13 @@ export function insertFrames(
       ? 460
       : 1030 / count
     : Math.min(480, (api.getAppState().height * 0.75) / geo.k);
+  const layoutCfg = prefs();
+  const minClear = layoutCfg.margin + Math.max(6, layoutCfg.rowGap) + 2;
   const bottom = book
     ? Math.max(0, ...host.page.items.map((e) => e.y + e.height))
     : 0;
   const first = book ? Math.min(1100, ...host.page.items.map((e) => e.y)) : 0;
-  const space = book && bottom > 400 && first > 140 ? first - 50 : 0;
+  const space = book && bottom > 400 && first > minClear + 40 ? first - minClear : 0;
   const start = space ? 30 : bottom > 940 ? 35 : Math.max(36, bottom + 18);
   const selected = api
     .getSceneElements()
@@ -324,7 +398,7 @@ export function insertFrames(
     if (fresh) p.items.push(e);
   }
   if (!fresh && !area && !replace && layout !== "background") {
-    const cfg = prefs(),
+    const cfg = layoutCfg,
       region = union(added),
       items = api.getSceneElements().filter((e) => !e.customData?.nbPage);
     const obstacles = new SpatialIndex(

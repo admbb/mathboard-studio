@@ -15,8 +15,10 @@ import {
   capture,
   prepare,
   insertFrames,
+  cropFrame,
   full,
   Frame,
+  Rect,
 } from "./capture";
 import "./video.css";
 
@@ -95,15 +97,21 @@ export default function Video({ clip, host, close, Annotation }) {
     [to, O] = useState("current"),
     [duration, V] = useState(0),
     [preview, View] = useState(""),
-    [attempt, retry] = useState(0);
+    [attempt, retry] = useState(0),
+    [trash, setTrash] = useState<Frame[][]>([]),
+    [cropping, setCropping] = useState<Frame | null>(null),
+    [subRect, setSubRect] = useState<Rect>({ x: 0.15, y: 0.15, w: 0.7, h: 0.7 });
   const root = useRef<HTMLDivElement>(null),
     video = useRef<HTMLVideoElement>(null),
     start = useRef(null),
+    subStart = useRef(null),
+    trashRef = useRef<Frame[][]>([]),
     lock = useRef(false),
     cancel = useRef(false),
     live = useRef(true),
     latest = useRef(host);
   latest.current = host;
+  trashRef.current = trash;
   const key = recordKey(clip),
     direction = max
       ? "max"
@@ -154,6 +162,11 @@ export default function Video({ clip, host, close, Annotation }) {
       cancel.current = true;
       live.current = false;
       window.removeEventListener("resize", resize);
+      const pendingDelete = trashRef.current
+        .flat()
+        .filter((f) => !f.bookmark)
+        .map((f) => blobKey(f.id));
+      if (pendingDelete.length) delMany(pendingDelete).catch(() => {});
     };
   }, []);
   useLayoutEffect(() => {
@@ -371,6 +384,7 @@ export default function Video({ clip, host, close, Annotation }) {
     B(tab === t ? "" : t);
     D("");
     View("");
+    setCropping(null);
   }
   function point(e) {
     const r = e.currentTarget.getBoundingClientRect();
@@ -845,17 +859,101 @@ export default function Video({ clip, host, close, Annotation }) {
                     disabled={busy}
                     onClick={() =>
                       run(async () => {
-                        await update(key, (v: Frame[]) =>
+                        const removed = list.filter((r) => chosen.includes(r.id));
+                        if (!removed.length) return;
+                        await update(key, (v: Frame[] = []) =>
                           v.filter((r) => !chosen.includes(r.id)),
                         );
-                        await delMany(chosen.map(blobKey));
+                        setTrash((prev) => [...prev, removed]);
                         J([]);
                         await read();
+                        Z("已删除 " + removed.length + " 条，可撤销");
                       })
                     }
                   >
                     删除所选历史
                   </button>
+                </div>
+              )}
+              {trash.length > 0 && (
+                <div className="vc-row vc-undo-bar">
+                  <small>已删除 {trash.at(-1)!.length} 条</small>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => {
+                        const restored = trash.at(-1)!;
+                        setTrash((prev) => prev.slice(0, -1));
+                        await update(key, (v: Frame[] = []) => {
+                          const byId = new Map(v.map((x) => [x.id, x]));
+                          for (const r of restored) byId.set(r.id, r);
+                          return Array.from(byId.values()).sort(
+                            (a, b) => a.time - b.time,
+                          );
+                        });
+                        await read();
+                        Z("已恢复 " + restored.length + " 条截图");
+                      })
+                    }
+                  >
+                    撤销删除
+                  </button>
+                </div>
+              )}
+              {cropping && (
+                <div className="vc-subcrop">
+                  <div
+                    className="vc-subcrop-box"
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      subStart.current = point(e);
+                    }}
+                    onPointerMove={(e) => {
+                      if (!subStart.current) return;
+                      const [x, y] = point(e),
+                        [a, b] = subStart.current;
+                      setSubRect({
+                        x: Math.min(x, a),
+                        y: Math.min(y, b),
+                        w: Math.abs(a - x),
+                        h: Math.abs(b - y),
+                      });
+                    }}
+                    onPointerUp={() => {
+                      subStart.current = null;
+                    }}
+                    onPointerCancel={() => {
+                      subStart.current = null;
+                    }}
+                  >
+                    <Thumb id={cropping.id} />
+                    <div
+                      className="vc-region"
+                      style={{
+                        left: subRect.x * 100 + "%",
+                        top: subRect.y * 100 + "%",
+                        width: subRect.w * 100 + "%",
+                        height: subRect.h * 100 + "%",
+                      }}
+                    />
+                  </div>
+                  <div className="vc-row">
+                    <button
+                      className="vc-primary"
+                      disabled={busy}
+                      onClick={() =>
+                        run(async () => {
+                          const next = await cropFrame(cropping, subRect);
+                          setCropping(null);
+                          await read();
+                          Z("已保存裁剪副本 " + stamp(next.time));
+                        })
+                      }
+                    >
+                      保存裁剪副本
+                    </button>
+                    <button onClick={() => setCropping(null)}>取消</button>
+                  </div>
                 </div>
               )}
               {linked.length > 0 && (
@@ -906,6 +1004,16 @@ export default function Video({ clip, host, close, Annotation }) {
                         onClick={() => run(() => insert([r]))}
                       >
                         插入
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() => {
+                          setCropping(r);
+                          setSubRect({ x: 0.15, y: 0.15, w: 0.7, h: 0.7 });
+                          View("");
+                        }}
+                      >
+                        裁剪
                       </button>
                       <button onClick={() => run(() => downloadFrame(r))}>
                         PNG
