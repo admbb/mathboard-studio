@@ -1,3 +1,5 @@
+import { DragSnap, paintGuides } from "../layout/snap";
+import { prefs as layoutPrefs, blockId } from "../layout/engine";
 import Objects from "../sdk/Objects";
 import Switch from "../studio/Switch";
 import React, { useState, useEffect, useRef } from "react";
@@ -174,6 +176,7 @@ function App() {
     input = useRef(),
     last = useRef(),
     saved = useRef(null);
+  const [noSnap, pauseSnap] = useState(false);
   const page = doc?.pages.find((p) => p.id === doc.active),
     idx = doc?.pages.indexOf(page),
     sel = page?.items.filter((e) => ids.includes(e.id)) || [],
@@ -338,7 +341,13 @@ function App() {
           );
         change({ items }, chosen);
         files.current = {};
-      } else I(chosen);
+      } else {
+        const chosenIds = new Set(chosen),
+          keys = new Set(
+            page.items.filter((e) => chosenIds.has(e.id)).map(blockId),
+          );
+        I(page.items.filter((e) => keys.has(blockId(e))).map((e) => e.id));
+      }
     },
   };
   function put(tex, svg, w, h, old = null) {
@@ -401,7 +410,11 @@ function App() {
           y <= i.y + i.height,
       );
       if (hit && !ids.includes(hit.id)) {
-        I([hit.id]);
+        I(
+          page.items
+            .filter((e) => blockId(e) === blockId(hit))
+            .map((e) => e.id),
+        );
         return;
       }
     }
@@ -417,6 +430,9 @@ function App() {
     gesture.current = {
       id: e.pointerId,
       pts: [[x, y, f]],
+      snap:
+        moving && !noSnap ? new DragSnap(page.items, ids, layoutPrefs()) : null,
+      bypass: e.altKey,
       mode: moving ? "move" : tool,
       sim: e.pointerType !== "pen",
       delta: [0, 0],
@@ -455,8 +471,21 @@ function App() {
           Math.min(W - bounds.width - bounds.x, u - x),
         ),
         dy = Math.max(-bounds.y, Math.min(H - bounds.height - bounds.y, v - y));
-      g.delta = [dx, dy];
-      ctx.strokeRect(bounds.x + dx, bounds.y + dy, bounds.width, bounds.height);
+      const result = g.snap?.move(
+        bounds,
+        dx,
+        dy,
+        scale,
+        g.bypass || g.pts.length === 1,
+      );
+      g.delta = result?.delta || [dx, dy];
+      ctx.strokeRect(
+        bounds.x + g.delta[0],
+        bounds.y + g.delta[1],
+        bounds.width,
+        bounds.height,
+      );
+      if (result) paintGuides(ctx, scale, result, bounds);
     } else if (g.mode === "rect") ctx.strokeRect(x, y, u - x, v - y);
     else if (g.mode === "lasso") {
       ctx.beginPath();
@@ -474,6 +503,7 @@ function App() {
   function drag(e) {
     const g = gesture.current;
     if (g?.id !== e.pointerId) return;
+    g.bypass = e.altKey;
     const samples = e.nativeEvent.getCoalescedEvents?.();
     for (const pt of samples?.length ? samples : [e]) {
       const a = point(pt),
@@ -905,6 +935,11 @@ function App() {
           />
         </div>
         <div className="group">
+          {sel.length > 0 && (
+            <button aria-pressed={noSnap} onClick={() => pauseSnap(!noSnap)}>
+              {noSnap ? "恢复吸附" : "暂停吸附"}
+            </button>
+          )}
           {sel.length > 0 && !sel.some((e) => e.locked) && (
             <Btn
               name="删除选区"

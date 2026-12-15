@@ -1,3 +1,14 @@
+import {
+  SpatialIndex,
+  findSpace,
+  hits,
+  inset,
+  union,
+  bounds,
+  paper,
+  prefs,
+} from "../layout/engine";
+import { freePosition } from "../studio/position";
 import { get, set, update, del } from "idb-keyval";
 import { uid, tx, modify } from "../notebook/model";
 import { createImageElement } from "../src/core/elementFactory";
@@ -194,7 +205,7 @@ export function insertFrames(
   const pages: any[] = [],
     added: any[] = [],
     files: any[] = [];
-  const fresh = book && ["new", "pairs", "story"].includes(layout);
+  let fresh = book && ["new", "pairs", "story"].includes(layout);
   const per =
     layout === "pairs" ? 2 : layout === "story" ? 4 : fresh ? 1 : rows.length;
   const cols = layout === "pairs" || (!fresh && per > 1) ? 2 : 1;
@@ -312,6 +323,99 @@ export function insertFrames(
     );
     if (fresh) p.items.push(e);
   }
+  if (!fresh && !area && !replace && layout !== "background") {
+    const cfg = prefs(),
+      region = union(added),
+      items = api.getSceneElements().filter((e) => !e.customData?.nbPage);
+    const obstacles = new SpatialIndex(
+      items.map((e) =>
+        inset(bounds(e), e.type === "freedraw" ? -2 * e.strokeWidth : 0),
+      ),
+    );
+    const translate = (x, y) => {
+      const dx = x - region.x,
+        dy = y - region.y;
+      for (const e of added) {
+        e.x += dx;
+        e.y += dy;
+      }
+    };
+    if (book) {
+      const safe = inset(paper, cfg.margin);
+      const available = safe.height - (cfg.structure ? cfg.space : 0);
+      if (available < 24) throw Error("请减小排版留白");
+      const factor = Math.min(
+        1,
+        safe.width / region.width,
+        available / region.height,
+      );
+      for (const e of added) {
+        e.x = region.x + (e.x - region.x) * factor;
+        e.y = region.y + (e.y - region.y) * factor;
+        e.width *= factor;
+        e.height *= factor;
+      }
+      region.width *= factor;
+      region.height *= factor;
+      const target = {
+        ...region,
+        height: region.height + (cfg.structure ? cfg.space : 0),
+      };
+      const fit = findSpace(
+        obstacles,
+        target,
+        layout === "left" ? { ...safe, width: target.width } : safe,
+        Math.max(6, cfg.rowGap),
+      );
+      if (!fit) {
+        if (!cfg.paginate) throw Error("本页空间不足，请选新页或开启自动分页");
+        fresh = true;
+        const next = host.sheet(host.page.paper);
+        pages.push(next);
+        for (const e of added) {
+          e.customData.videoFrame.pageId = next.id;
+          next.items.push(e);
+        }
+      }
+      translate(
+        layout === "left" ? safe.x : safe.x + (safe.width - region.width) / 2,
+        fit?.y ?? safe.y,
+      );
+      if (
+        layout === "left" &&
+        fit &&
+        obstacles.query(inset(union(added), -5)).length
+      )
+        translate(fit.x, fit.y);
+    } else {
+      const free = freePosition(
+        api,
+        region.x,
+        region.y,
+        region.width,
+        region.height,
+      );
+      const fit = findSpace(
+        obstacles,
+        region,
+        { ...region, x: free.x, y: free.y, height: Infinity },
+        12,
+      );
+      if (fit) translate(fit.x, fit.y);
+    }
+  }
+  if (
+    (area || replace) &&
+    api
+      .getSceneElements()
+      .some(
+        (e) =>
+          e.id !== replace?.id &&
+          (e.locked || e.type === "freedraw" || e.customData?.nbInk) &&
+          hits(bounds(e), union(added)),
+      )
+  )
+    throw Error("选区含有笔迹或锁定对象，请改用当前页自动避让");
   if (book) {
     const next = book.pages.slice();
     if (fresh) next.splice(next.indexOf(host.page) + 1, 0, ...pages);
@@ -330,7 +434,10 @@ export function insertFrames(
     api.addFiles(files);
     api.setActiveTool({ type: "selection" });
     if (replace) tx(api, new Map([[replace.id, added[0]]]), [], added);
-    else tx(api, new Map(), added, added, layout === "background");
+    else {
+      tx(api, new Map(), added, added, layout === "background");
+      if (!area) api.scrollToContent(added);
+    }
   }
 }
 

@@ -1,0 +1,225 @@
+.sl-trigger,
+.sl-shade {
+  position: fixed;
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+  color: #1e3047;
+  --sp: #fff;
+  --ss: #f0f4fa;
+  --sb: #dae2ef;
+  --sc: #2065ce;
+}
+.sl-trigger {
+  bottom: 74px;
+  right: 16px;
+  z-index: 1210;
+  padding: 8px 15px;
+  background: var(--sp);
+  border: 1px solid var(--sb);
+  border-radius: 24px;
+  box-shadow: 0 3px 15px #10284420;
+  cursor: pointer;
+  color: var(--sc);
+  min-height: 44px;
+}
+body:has(.mo-screen, .Modal, #mer article, .gg-layer, .sl-shade) .sl-trigger {
+  display: none;
+}
+.sl-shade {
+  inset: 0;
+  z-index: 9500;
+  background: #10233a54;
+  display: grid;
+  place-items: center;
+}
+.sl-panel {
+  background: var(--sp);
+  border-radius: 21px;
+  width: min(815px, 96vw);
+  max-height: 92dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 15px 60px #13284b30;
+}
+.sl-top,
+.sl-bottom,
+.sl-line,
+.sl-panel label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.sl-top,
+.sl-bottom {
+  padding: 11px 17px;
+  border-bottom: 1px solid var(--sb);
+}
+.sl-top strong {
+  font-size: 17px;
+}
+.sl-top span,
+.sl-panel small {
+  font-size: 12px;
+  opacity: 0.78;
+}
+.sl-bottom {
+  border-top: 1px solid var(--sb);
+  border-bottom: none;
+}
+.sl-grid {
+  display: grid;
+  grid-template-columns: 38% minmax(0, 1fr);
+  min-height: 0;
+  height: min(60dvh, 550px);
+}
+.sl-preview {
+  background: var(--ss);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px;
+  min-height: 0;
+}
+.sl-preview svg {
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+}
+.sl-controls {
+  padding: 14px;
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.sl-panel button,
+.sl-panel select,
+.sl-panel input:not([type="checkbox"]) {
+  appearance: auto;
+  font: inherit;
+  color: inherit;
+  min-height: 40px;
+  min-width: 0;
+  padding: 5px 9px;
+  border-radius: 10px;
+  background: var(--ss);
+  border: 1px solid transparent;
+  cursor: pointer;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.sl-panel button {
+  flex: none;
+  touch-action: manipulation;
+}
+.sl-panel button:hover {
+  border-color: #93b6ee;
+}
+.sl-panel button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.sl-panel button[aria-pressed="true"],
+.sl-bottom button {
+  background: var(--sc);
+  color: white;
+}
+.sl-panel label {
+  margin: 9px 0;
+}
+.sl-panel label:has(input[type="checkbox"]) {
+  justify-content: flex-start;
+}
+.sl-panel input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--sc);
+}
+.sl-panel select,
+.sl-panel input[type="file"] {
+  max-width: 64%;
+}
+.sl-tabs,
+.sl-options,
+.sl-numbers {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.sl-tabs {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.sl-tabs button {
+  padding: 4px;
+  font-size: 13px;
+}
+.sl-numbers {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 15px;
+}
+.sl-numbers label {
+  margin: 0;
+  font-size: 13px;
+}
+.sl-numbers input {
+  width: 68px;
+}
+.sl-line {
+  margin: 7px 0;
+}
+.sl-line button:first-child {
+  max-width: 68%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sl-panel summary {
+  cursor: pointer;
+  padding: 10px 0;
+}
+@media (max-width: 720px), (pointer: coarse) and (max-width: 1050px) {
+  .sl-shade {
+    align-items: end;
+  }
+  .sl-panel {
+    width: 100%;
+    border-radius: 20px 20px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .sl-grid {
+    height: 68dvh;
+    grid-template-columns: 100%;
+    grid-template-rows: 32% 68%;
+  }
+  .sl-preview {
+    padding: 5px;
+  }
+  .sl-preview small {
+    display: none;
+  }
+  .sl-panel button {
+    min-height: 44px;
+  }
+  .sl-tabs button {
+    font-size: 12px;
+  }
+  .sl-numbers input {
+    width: 60px;
+  }
+  .sl-trigger {
+    bottom: 66px;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .sl-trigger,
+  .sl-shade {
+    --sp: #202a3a;
+    --ss: #354256;
+    --sb: #485770;
+    color: #f0f5ff;
+  }
+}

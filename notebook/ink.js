@@ -187,7 +187,7 @@ export function recolor(api, e, color) {
     ? vector(api, e, shape(e), color)
     : modify(e, { strokeColor: color });
 }
-function cells([l, t, r, b], pad, visit) {
+export function cells([l, t, r, b], pad, visit) {
   const i = Math.floor((l - pad) / 192),
     j = Math.floor((t - pad) / 192),
     u = Math.floor((r + pad) / 192),

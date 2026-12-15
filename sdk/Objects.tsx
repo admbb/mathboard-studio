@@ -1,3 +1,4 @@
+import LayoutPanel from "../layout/Panel";
 import Video from "./Video";
 import { stamp } from "./capture";
 import { backup, restore, exportLink } from "./portable";
@@ -500,6 +501,14 @@ export default function Objects({
       </button>
       {createPortal(
         <>
+          <LayoutPanel
+            api={api}
+            notebook={notebook}
+            hideMenu={() => {
+              D(false);
+              reset();
+            }}
+          />
           {clip && (
             <Video
               key={clip.objectId + (clip.asset || clip.url)}
@@ -833,6 +842,13 @@ export default function Objects({
                 aria-label="交互对象"
               >
                 <div>
+                  <button
+                    onClick={() =>
+                      window.dispatchEvent(new Event("smart-layout"))
+                    }
+                  >
+                    批量图片与排版
+                  </button>
                   <strong>{editing ? "编辑交互对象" : "插入交互对象"}</strong>
                   <button onClick={() => D(false)}>关闭</button>
                 </div>
