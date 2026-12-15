@@ -31,6 +31,12 @@ import { getTheme } from "./theme";
 import type { ExcalimathMetadata } from "../core/types";
 import type { GraphConfig } from "../plugins/graph/types";
 import type { LibraryShape } from "../plugins/geometry/types";
+import {
+  createMathObject,
+  writeMathObjectToCustomData,
+} from "../../features/math/service";
+import { detectPastedLatex } from "../../features/math/latexDetect";
+import type { EquationInsertMeta } from "./EquationPanel";
 
 export type ActiveTab = "equation" | "graph" | "library" | null;
 
@@ -298,15 +304,86 @@ export function ExcaliMath({
   // ── Insert handlers ──
 
   const handleInsertEquation = useCallback(
-    (latex: string, svg: string, width: number, height: number) => {
-      upsertElement(svg, width, height, {
-        excalimath_type: "equation",
-        excalimath_source: "equation-panel",
-        excalimath_latex: latex,
+    (
+      latex: string,
+      svg: string,
+      width: number,
+      height: number,
+      meta?: EquationInsertMeta,
+    ) => {
+      if (meta?.batch && meta.batch.length > 1 && excalidrawAPI) {
+        const appState = excalidrawAPI.getAppState();
+        const centerX =
+          (appState.scrollX * -appState.zoom.value + appState.width / 2) /
+          appState.zoom.value;
+        const centerY =
+          (appState.scrollY * -appState.zoom.value + appState.height / 2) /
+            appState.zoom.value -
+          120;
+        let curY = centerY;
+        const addedEls: any[] = [];
+        const addedFiles: any[] = [];
+        for (const item of meta.batch) {
+          const obj = createMathObject(item.latex, {
+            style: item.meta?.style,
+            renderMode: item.meta?.renderMode,
+          });
+          const md = writeMathObjectToCustomData(obj) as ExcalimathMetadata;
+          const pos = freePosition(
+            excalidrawAPI,
+            centerX - item.width / 2,
+            curY,
+            item.width,
+            item.height,
+          );
+          const { element, fileEntry, fileId } = createImageElement({
+            svg: item.svg,
+            width: item.width,
+            height: item.height,
+            metadata: md,
+            x: pos.x,
+            y: pos.y,
+          });
+          knownFileIdsRef.current.add(fileId);
+          addedEls.push(element);
+          addedFiles.push(fileEntry);
+          curY += item.height + 20;
+        }
+        excalidrawAPI.addFiles(addedFiles);
+        excalidrawAPI.updateScene({
+          elements: [
+            ...excalidrawAPI.getSceneElementsIncludingDeleted(),
+            ...addedEls,
+          ],
+          captureUpdate: "IMMEDIATELY",
+        });
+        editingElementIdRef.current = null;
+        emitSave();
+        setEditingLatex(null);
+        return;
+      }
+
+      const existing = editingElementIdRef.current
+        ? excalidrawAPI
+            ?.getSceneElementsIncludingDeleted()
+            .find((el: any) => el.id === editingElementIdRef.current)
+        : null;
+      const obj = createMathObject(latex, {
+        id: existing?.customData?.mathObjectV2?.id,
+        revision: (existing?.customData?.mathObjectV2?.revision || 0) + 1,
+        style: meta?.style,
+        renderMode: meta?.renderMode,
+        multilineRows: meta?.multilineRows,
       });
+      upsertElement(
+        svg,
+        width,
+        height,
+        writeMathObjectToCustomData(obj, existing?.customData) as ExcalimathMetadata,
+      );
       setEditingLatex(null);
     },
-    [upsertElement],
+    [excalidrawAPI, upsertElement, emitSave],
   );
 
   const handleInsertGraph = useCallback(
@@ -398,6 +475,99 @@ export function ExcaliMath({
   }, [geo, mer, excalidrawAPI]);
 
   const [view, changeView] = useState("visual");
+  const [pastePrompt, setPastePrompt] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!excalidrawAPI) return;
+    const onEditReq = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      if (detail.elementId) {
+        editingElementIdRef.current = detail.elementId;
+        excalidrawAPI.updateScene({
+          appState: { selectedElementIds: { [detail.elementId]: true } },
+        });
+      } else {
+        editingElementIdRef.current = null;
+      }
+      if (typeof detail.expr === "string") {
+        setEditingLatex(detail.expr);
+        setActiveTab("equation");
+      }
+    };
+    const onDblClick = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement)?.closest?.("#root canvas")) return;
+      const s = excalidrawAPI.getAppState();
+      const x = (e.clientX - s.offsetLeft) / s.zoom.value - s.scrollX;
+      const y = (e.clientY - s.offsetTop) / s.zoom.value - s.scrollY;
+      const hit = excalidrawAPI
+        .getSceneElements()
+        .slice()
+        .reverse()
+        .find((o: any) => {
+          const dx = x - o.x - o.width / 2;
+          const dy = y - o.y - o.height / 2;
+          const c = Math.cos(o.angle);
+          const k = Math.sin(o.angle);
+          return (
+            !o.locked &&
+            (o.customData?.excalimath_latex || o.customData?.mathObjectV2?.latex) &&
+            Math.abs(dx * c + dy * k) <= o.width / 2 &&
+            Math.abs(dy * c - dx * k) <= o.height / 2
+          );
+        });
+      if (!hit) return;
+      e.preventDefault();
+      e.stopPropagation();
+      editingElementIdRef.current = hit.id;
+      const tex =
+        hit.customData?.mathObjectV2?.latex || hit.customData?.excalimath_latex;
+      setEditingLatex(tex);
+      setActiveTab("equation");
+      window.dispatchEvent(
+        new CustomEvent("mb-open-panel", { detail: { panel: "equation" } }),
+      );
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.("input,textarea,math-field,[contenteditable=true]")) {
+        return;
+      }
+      const txt = e.clipboardData?.getData("text/plain") || "";
+      const det = detectPastedLatex(txt);
+      if (det.matched) {
+        setPastePrompt(det.latex);
+      }
+    };
+    const onShortcut = (e: KeyboardEvent) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        e.code === "KeyE" &&
+        !e.altKey
+      ) {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest?.("input,textarea,math-field,[contenteditable=true]")) {
+          return;
+        }
+        e.preventDefault();
+        switchTab("equation");
+        window.dispatchEvent(
+          new CustomEvent("mb-open-panel", { detail: { panel: "equation" } }),
+        );
+      }
+    };
+    window.addEventListener("mb-edit-formula", onEditReq);
+    window.addEventListener("dblclick", onDblClick, true);
+    window.addEventListener("paste", onPaste);
+    window.addEventListener("keydown", onShortcut, true);
+    return () => {
+      window.removeEventListener("mb-edit-formula", onEditReq);
+      window.removeEventListener("dblclick", onDblClick, true);
+      window.removeEventListener("paste", onPaste);
+      window.removeEventListener("keydown", onShortcut, true);
+    };
+  }, [excalidrawAPI, switchTab]);
+
   return (
     <>
       <Studio
@@ -435,6 +605,12 @@ export function ExcaliMath({
                     可视化
                   </button>
                   <button
+                    aria-pressed={view === "multiline"}
+                    onClick={() => changeView("multiline")}
+                  >
+                    多行推导
+                  </button>
+                  <button
                     aria-pressed={view === "source"}
                     onClick={() => changeView("source")}
                   >
@@ -444,6 +620,7 @@ export function ExcaliMath({
                 </div>
                 <EquationPanel
                   sourceOnly={view === "source"}
+                  multilineMode={view === "multiline"}
                   visible
                   onInsert={handleInsertEquation}
                   editingLatex={editingLatex}
@@ -495,6 +672,32 @@ export function ExcaliMath({
             />
           </Suspense>
         </Guard>
+      )}
+      {pastePrompt && (
+        <div className="mb-v2-latex-toast" role="status">
+          <span>检测到 LaTeX 公式，是否在公式编辑器中打开？</span>
+          <button
+            type="button"
+            onClick={() => {
+              editingElementIdRef.current = null;
+              setEditingLatex(pastePrompt);
+              setActiveTab("equation");
+              window.dispatchEvent(
+                new CustomEvent("mb-open-panel", { detail: { panel: "equation" } }),
+              );
+              setPastePrompt(null);
+            }}
+          >
+            打开编辑
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => setPastePrompt(null)}
+          >
+            忽略
+          </button>
+        </div>
       )}
     </>
   );

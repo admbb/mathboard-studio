@@ -24,6 +24,14 @@ fs.copyFileSync(
   require.resolve("pdfjs-dist/build/pdf.worker.min.mjs"),
   path.join(outdir, "pdf.worker.min.mjs"),
 );
+const mlFontsSrc = path.resolve(__dirname, "../node_modules/mathlive/fonts");
+const mlFontsDest = path.join(outdir, "mathlive-fonts");
+fs.mkdirSync(mlFontsDest, { recursive: true });
+for (const name of fs.readdirSync(mlFontsSrc)) {
+  if (name.endsWith(".woff2")) {
+    fs.copyFileSync(path.join(mlFontsSrc, name), path.join(mlFontsDest, name));
+  }
+}
 fs.writeFileSync(
   path.join(outdir, "index.html"),
   '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MathBoard · A4 笔记</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"><body><main id="app">正在打开笔记…</main><script type="module" src="/app.js"></script></body></html>',

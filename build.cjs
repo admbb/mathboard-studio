@@ -1,8 +1,23 @@
 const fs = require("fs");
+const path = require("path");
 const dir = process.argv.includes("--deploy")
   ? "../usr/share/nginx/html/"
   : "studio/preview/";
 const stamp = Date.now();
+
+function copyMathLiveFonts(targetDir) {
+  const srcDir = path.resolve(__dirname, "node_modules/mathlive/fonts");
+  for (const rel of ["mathlive-fonts", "assets/mb/mathlive-fonts"]) {
+    const dest = path.join(targetDir, rel);
+    fs.mkdirSync(dest, { recursive: true });
+    for (const f of fs.readdirSync(srcDir)) {
+      if (f.endsWith(".woff2")) {
+        fs.copyFileSync(path.join(srcDir, f), path.join(dest, f));
+      }
+    }
+  }
+}
+copyMathLiveFonts(dir);
 const relayConfig = fs.existsSync("studio/ocr-session.json")
   ? fs.readFileSync("studio/ocr-session.json", "utf8")
   : "null";

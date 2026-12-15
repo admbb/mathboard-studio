@@ -60,6 +60,10 @@ import { setSaveSyncStatus } from "../core/status";
 import { getFlags } from "../core/flags";
 import { getV2Db } from "../core/db";
 import { createRevision } from "../core/history";
+import {
+  exportOfficialExcalidraw,
+  importOfficialExcalidraw,
+} from "../features/math/excalidrawExport";
 import "./tokens.css";
 import "./work.css";
 const list = {
@@ -261,7 +265,8 @@ export default function Studio({
     update({ panel: "" });
   };
   const [seed, setSeed] = useState({}),
-    [popup, setPopup] = useState(null);
+    [popup, setPopup] = useState(null),
+    [compatReport, setCompatReport] = useState(null);
   const selectedFormula = () => {
     const ids = Object.keys(api.getAppState().selectedElementIds);
     return ids.length === 1
@@ -306,18 +311,25 @@ export default function Studio({
       e.stopImmediatePropagation();
       setPopup({
         x: Math.min(innerWidth - 210, e.clientX),
-        y: Math.min(innerHeight - 76, e.clientY),
-        expr: hit.customData.excalimath_latex,
+        y: Math.min(innerHeight - 96, e.clientY),
+        expr: hit.customData?.mathObjectV2?.latex || hit.customData.excalimath_latex,
+        elementId: hit.id,
       });
     };
     const dismiss = (e) => {
       if (!e.target.closest?.(".calc-menu")) hide();
     };
+    const onOpenPanel = (e) => {
+      const targetPanel = e.detail?.panel;
+      if (targetPanel) update({ panel: targetPanel });
+    };
     window.addEventListener("mb-calc", send);
+    window.addEventListener("mb-open-panel", onOpenPanel);
     window.addEventListener("contextmenu", menu, true);
     window.addEventListener("pointerdown", dismiss, true);
     return () => {
       window.removeEventListener("mb-calc", send);
+      window.removeEventListener("mb-open-panel", onOpenPanel);
       window.removeEventListener("contextmenu", menu, true);
       window.removeEventListener("pointerdown", dismiss, true);
     };
@@ -1133,6 +1145,19 @@ export default function Studio({
       </Guard>
       {popup && (
         <div className="calc-menu" style={{ left: popup.x, top: popup.y }}>
+          <button
+            onClick={() => {
+              setPopup(null);
+              update({ panel: "equation" });
+              window.dispatchEvent(
+                new CustomEvent("mb-edit-formula", {
+                  detail: { elementId: popup.elementId, expr: popup.expr },
+                }),
+              );
+            }}
+          >
+            编辑公式
+          </button>
           <button onClick={() => launchCalc(popup.expr)}>SymPy 计算</button>
           <button onClick={() => launchCalc(popup.expr, "verify")}>
             等价验证
@@ -1223,6 +1248,87 @@ export default function Studio({
                           }}
                         />
                       ))}
+                      <h4>兼容导出与还原</h4>
+                      <Btn
+                        label="导出官方 .excalidraw (含报告)"
+                        i={Download}
+                        onClick={() => {
+                          const { json, filename, report } =
+                            exportOfficialExcalidraw({
+                              title: name,
+                              elements: api.getSceneElementsIncludingDeleted(),
+                              files: api.getFiles?.() || {},
+                              appState: api.getAppState(),
+                            });
+                          setCompatReport(report);
+                          const a = document.createElement("a");
+                          a.href = URL.createObjectURL(
+                            new Blob([json], { type: "application/json" }),
+                          );
+                          a.download = filename;
+                          a.click();
+                          setTimeout(() => URL.revokeObjectURL(a.href), 15000);
+                        }}
+                      />
+                      <Btn
+                        label="导入 .excalidraw (保留公式编辑)"
+                        i={FolderOpen}
+                        onClick={() => {
+                          const picker = document.createElement("input");
+                          picker.type = "file";
+                          picker.accept = ".excalidraw,application/json";
+                          picker.onchange = async () => {
+                            const f = picker.files?.[0];
+                            if (!f) return;
+                            try {
+                              const imported = importOfficialExcalidraw(
+                                await f.text(),
+                              );
+                              const fileList = Object.values(imported.files);
+                              if (fileList.length) api.addFiles(fileList);
+                              api.updateScene({
+                                elements: imported.elements,
+                                captureUpdate: "IMMEDIATELY",
+                              });
+                              setCompatReport({
+                                totalElements: imported.elements.length,
+                                formulaCount: imported.restoredFormulas,
+                                interactiveDegradedCount: 0,
+                                videoDegradedCount: 0,
+                                unsupportedNotes: [],
+                                warnings: imported.warnings,
+                              });
+                            } catch (err) {
+                              setCompatReport({
+                                totalElements: 0,
+                                formulaCount: 0,
+                                interactiveDegradedCount: 0,
+                                videoDegradedCount: 0,
+                                unsupportedNotes: [],
+                                warnings: [err?.message || "导入失败"],
+                              });
+                            }
+                          };
+                          picker.click();
+                        }}
+                      />
+                      {compatReport && (
+                        <div className="mb-v2-compat-warn" role="status">
+                          <div>
+                            <strong>兼容性报告：</strong>共{" "}
+                            {compatReport.totalElements} 项，公式{" "}
+                            {compatReport.formulaCount} 项，交互降级{" "}
+                            {compatReport.interactiveDegradedCount} 项，视频降级{" "}
+                            {compatReport.videoDegradedCount} 项
+                          </div>
+                          {compatReport.unsupportedNotes?.map((n, i) => (
+                            <div key={i}>• {n}</div>
+                          ))}
+                          {compatReport.warnings?.map((w, i) => (
+                            <div key={i}>• {w}</div>
+                          ))}
+                        </div>
+                      )}
                       <h4>文档范围</h4>
                       <p>
                         无限画布可保存为 .excalidraw 文件。分页与 PDF

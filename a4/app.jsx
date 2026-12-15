@@ -102,6 +102,15 @@ import { getV2Db } from "../core/db";
 import { migrateLegacyIdbKeyval } from "../core/migrate";
 import { createRevision, listRevisions } from "../core/history";
 import {
+  createMathObject,
+  writeMathObjectToCustomData,
+} from "../features/math/service";
+import { detectPastedLatex } from "../features/math/latexDetect";
+import {
+  exportOfficialExcalidraw,
+  importOfficialExcalidraw,
+} from "../features/math/excalidrawExport";
+import {
   SHAPE_TYPES,
   isShape,
   makeShapeElement,
@@ -588,7 +597,9 @@ function App() {
     [missingBanner, setMissingBanner] = useState(""),
     [dirty, setDirty] = useState(false),
     [noSnap, pauseSnap] = useState(false),
-    [guidesByPage, setGuidesByPage] = useState(readGuides);
+    [guidesByPage, setGuidesByPage] = useState(readGuides),
+    [pasteLatexPrompt, setPasteLatexPrompt] = useState(null),
+    [excalidrawReport, setExcalidrawReport] = useState(null);
 
   // Shelf & Overview UI states
   const [shelfQuery, setShelfQuery] = useState(""),
@@ -999,6 +1010,20 @@ function App() {
       return next;
     });
   }
+
+  useEffect(() => {
+    const onPaste = (e) => {
+      const t = e.target;
+      if (t?.closest?.("input,textarea,math-field,[contenteditable=true]")) return;
+      const txt = e.clipboardData?.getData("text/plain") || "";
+      const det = detectPastedLatex(txt);
+      if (det.matched) {
+        setPasteLatexPrompt(det.latex);
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
 
   // Persist user writing preferences
   useEffect(() => {
@@ -1586,14 +1611,48 @@ function App() {
     T("rect");
   }
 
-  function put(tex, svg, w, h, old = null) {
+  function put(tex, svg, w, h, old = null, meta = {}) {
+    const obj = createMathObject(tex, {
+      id: old?.customData?.mathObjectV2?.id,
+      revision: (old?.customData?.mathObjectV2?.revision || 0) + 1,
+      style: meta?.style,
+      renderMode: meta?.renderMode,
+      multilineRows: meta?.multilineRows,
+    });
     placeImageElement(
       svg,
       w,
       h,
-      { excalimath_latex: tex, excalimath_type: "equation" },
+      writeMathObjectToCustomData(obj, old?.customData),
       old,
     );
+  }
+
+  function putBatchFormulas(items) {
+    if (!items?.length || !page) return;
+    let curY = Math.max(48, Math.min(ph - 160, ph * 0.25));
+    const created = [];
+    for (const item of items) {
+      const obj = createMathObject(item.latex, {
+        style: item.meta?.style,
+        renderMode: item.meta?.renderMode,
+      });
+      const scale = Math.min(1, (pw - 64) / item.width);
+      const width = item.width * scale;
+      const height = item.height * scale;
+      const { element, fileEntry } = createImageElement({
+        svg: item.svg,
+        width,
+        height,
+        x: Math.max(24, (pw - width) / 2),
+        y: Math.min(ph - height - 24, curY),
+        metadata: writeMathObjectToCustomData(obj),
+      });
+      created.push({ ...element, url: fileEntry.dataURL });
+      curY += height + 18;
+    }
+    change({ items: [...page.items, ...created] }, created.map((c) => c.id));
+    T("rect");
   }
 
   function putGraph(config, svg, w, h, old = null) {
@@ -1716,8 +1775,10 @@ function App() {
   }
 
   function edit(e) {
+    const md = e?.customData;
     setFormulaEdit({
-      initial: e?.customData?.excalimath_latex || "",
+      initial: md?.mathObjectV2?.latex || md?.excalimath_latex || "",
+      initialStyle: md?.mathObjectV2?.style || {},
       target: e || null,
     });
   }
@@ -2887,6 +2948,63 @@ function App() {
             >
               导出 .mathnote 笔记包
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                O(false);
+                const { json, filename, report } = exportOfficialExcalidraw({
+                  title: doc.title,
+                  pages: doc.pages.map((p) => {
+                    const sz = pageSize(p);
+                    return { id: p.id, width: sz.w, height: sz.h, items: p.items || [] };
+                  }),
+                });
+                setExcalidrawReport(report);
+                const a = document.createElement("a");
+                a.href = URL.createObjectURL(
+                  new Blob([json], { type: "application/json" }),
+                );
+                a.download = filename;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 15000);
+              }}
+            >
+              导出官方 .excalidraw
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                O(false);
+                const picker = document.createElement("input");
+                picker.type = "file";
+                picker.accept = ".excalidraw,application/json";
+                picker.onchange = () => {
+                  const f = picker.files?.[0];
+                  if (!f) return;
+                  run(async () => {
+                    const imported = importOfficialExcalidraw(await f.text());
+                    const nextItems = imported.elements
+                      .filter((el) => !String(el.id || "").startsWith("a4_frame_"))
+                      .map((el) => {
+                        const fileData = el.fileId && imported.files[el.fileId]?.dataURL;
+                        return fileData ? { ...el, url: fileData } : el;
+                      });
+                    change({ items: [...page.items, ...nextItems] });
+                    setExcalidrawReport({
+                      totalElements: nextItems.length,
+                      formulaCount: imported.restoredFormulas,
+                      interactiveDegradedCount: 0,
+                      videoDegradedCount: 0,
+                      unsupportedNotes: [],
+                      warnings: imported.warnings,
+                    });
+                  });
+                };
+                picker.click();
+              }}
+            >
+              导入 .excalidraw
+            </button>
             <button type="button" onClick={() => O(false)}>
               完成
             </button>
@@ -3686,6 +3804,7 @@ function App() {
       {formulaEdit && (
         <FormulaModal
           initial={formulaEdit.initial}
+          initialStyle={formulaEdit.initialStyle}
           editing={!!formulaEdit.target}
           renderFormula={formula}
           onMer={() => A("pad")}
@@ -3699,8 +3818,12 @@ function App() {
               : null
           }
           onClose={() => setFormulaEdit(null)}
-          onConfirm={(tex, svg, w, h) => {
-            put(tex, svg, w, h, formulaEdit.target);
+          onBatchConfirm={(items) => {
+            putBatchFormulas(items);
+            setFormulaEdit(null);
+          }}
+          onConfirm={(tex, svg, w, h, meta) => {
+            put(tex, svg, w, h, formulaEdit.target, meta);
             setFormulaEdit(null);
           }}
         />
@@ -4460,6 +4583,51 @@ function App() {
             {collabState.error && (
               <p className="a4-collab-err">{collabState.error}</p>
             )}
+          </section>
+        </div>
+      )}
+
+      {pasteLatexPrompt && (
+        <div className="mb-v2-latex-toast" role="status">
+          <span>检测到 LaTeX 公式，是否在公式编辑器中打开？</span>
+          <button
+            type="button"
+            onClick={() => {
+              setFormulaEdit({ initial: pasteLatexPrompt, target: null });
+              setPasteLatexPrompt(null);
+            }}
+          >
+            打开编辑
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => setPasteLatexPrompt(null)}
+          >
+            忽略
+          </button>
+        </div>
+      )}
+
+      {excalidrawReport && (
+        <div className="veil" onKeyDown={(e) => e.key === "Escape" && setExcalidrawReport(null)}>
+          <section className="a4-panel-modal" role="dialog" aria-label="Excalidraw 兼容报告">
+            <div className="row">
+              <h2>Excalidraw 兼容报告</h2>
+              <button type="button" onClick={() => setExcalidrawReport(null)}>关闭</button>
+            </div>
+            <p>
+              共处理 {excalidrawReport.totalElements} 个对象，矢量公式{" "}
+              {excalidrawReport.formulaCount} 条，交互对象降级{" "}
+              {excalidrawReport.interactiveDegradedCount} 个，视频对象降级{" "}
+              {excalidrawReport.videoDegradedCount} 个。
+            </p>
+            {excalidrawReport.unsupportedNotes?.map((n, i) => (
+              <div key={i} className="mb-v2-compat-warn">{n}</div>
+            ))}
+            {excalidrawReport.warnings?.map((w, i) => (
+              <div key={i} className="mb-v2-compat-warn">{w}</div>
+            ))}
           </section>
         </div>
       )}
