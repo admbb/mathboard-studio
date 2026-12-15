@@ -3,6 +3,9 @@ const dir = process.argv.includes("--deploy")
   ? "../usr/share/nginx/html/"
   : "studio/preview/";
 const stamp = Date.now();
+const relayConfig = fs.existsSync("studio/ocr-session.json")
+  ? fs.readFileSync("studio/ocr-session.json", "utf8")
+  : "null";
 if (process.argv.includes("--deploy")) {
   require("./studio/local-font.cjs");
   fs.copyFileSync("src/geo/applet-bridge.js", "../ggb-host/bridge.js");
@@ -27,7 +30,10 @@ require("esbuild").buildSync({
   splitting: true,
   loader: { ".woff2": "file", ".woff": "empty", ".ttf": "empty" },
   outdir: dir + "assets/mb",
-  define: { "process.env.NODE_ENV": '"production"' },
+  define: {
+    __OCR_SESSION__: "null",
+    "process.env.NODE_ENV": '"production"',
+  },
 });
 const base = fs.readFileSync("../pre-math.js", "utf8");
 const app = base.replace(
@@ -64,7 +70,10 @@ if (process.argv.includes("--deploy")) {
     loader: { ".woff2": "dataurl", ".woff": "empty", ".ttf": "empty" },
     outfile: "compat.js",
     write: false,
-    define: { "process.env.NODE_ENV": '"production"' },
+    define: {
+      __OCR_SESSION__: relayConfig,
+      "process.env.NODE_ENV": '"production"',
+    },
   }).outputFiles;
   const js = out
     .find((x) => x.path.endsWith(".js"))

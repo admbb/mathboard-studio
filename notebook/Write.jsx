@@ -83,6 +83,7 @@ export default function Write({
   side,
   grid,
   renderPages,
+  convert,
 }) {
   const [strip, toggleStrip] = useState(false),
     [stars, onlyStars] = useState(false);
@@ -171,7 +172,7 @@ export default function Write({
       if (
         latest.current.grid ||
         e.target.closest?.("input,textarea,select,[contenteditable=true]") ||
-        document.querySelector("#root .Modal") ||
+        document.querySelector("#root .Modal,#mer") ||
         e.ctrlKey ||
         e.altKey ||
         e.metaKey
@@ -414,13 +415,26 @@ export default function Write({
           />
         </div>
         <div className="nw-scale">
-          <span className="nw-info">{zoom}%</span>
-          <Button label="整页显示" icon={Maximize} onClick={() => go(page)} />
-          <Button
-            label="宽度适配"
-            icon={MoveHorizontal}
-            onClick={() => go(page, "width")}
-          />
+          {convert ? (
+            <Button label="转公式" onClick={convert}>
+              转公式
+            </Button>
+          ) : (
+            <>
+              {" "}
+              <span className="nw-info">{zoom}%</span>
+              <Button
+                label="整页显示"
+                icon={Maximize}
+                onClick={() => go(page)}
+              />
+              <Button
+                label="宽度适配"
+                icon={MoveHorizontal}
+                onClick={() => go(page, "width")}
+              />
+            </>
+          )}
         </div>
       </div>
       {strip && (

@@ -1483,8 +1483,13 @@ export default function Notebook({
           </div>,
           document.querySelector("#root .excalidraw__canvas-wrapper"),
         )}
-      {immersive && active && p && !geo && !mer && (
+      {immersive && active && p && !geo && (
         <Write
+          convert={
+            sel.length && sel.every((e) => ink(e) || e.type === "line")
+              ? () => openMer("quick")
+              : null
+          }
           renderPages={(stars, onPage) => (
             <Navigator
               api={api}
