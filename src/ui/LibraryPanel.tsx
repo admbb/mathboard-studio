@@ -25,7 +25,7 @@ function store(value){
   }
  })
 }
-const uid=()=>crypto.randomUUID().replaceAll('-','').slice(0,20)
+const uid=()=>globalThis.crypto?.randomUUID?crypto.randomUUID().replaceAll('-','').slice(0,20):(Date.now().toString(36)+Math.random().toString(36).slice(2,14)).slice(0,20)
 function clean(es){
  if(!Array.isArray(es)||!es.length||es.length>5000)throw Error('请使用 1 至 5000 个原生图元')
  return es.map(e=>{
@@ -92,7 +92,7 @@ export function LibraryPanel(props){
  const pick=(label,v,set,values)=><select aria-label={label} value={v} onChange={e=>{set(e.target.value);N(32)}}><option value="">{label}</option>{[...new Set(values)].map(t=><option key={t}>{t}</option>)}</select>
  return <div className={'ml '+(props.isDark?'dark':'')}>
  <div className="tabs">{sources.map(t=><button key={t} className={t===mode?'active':''} onClick={()=>reset(t)}>{t}</button>)}</div>
- {mode==='原有'?<div style={{flex:1,minHeight:0}}><Legacy {...props}/></div>:mode==='实验'?<Widgets/>:<>
+ {mode==='原有'?<div style={{flex:1,minHeight:0}}><Legacy {...props}/></div>:mode==='实验'?<div className="ml-lab"><Widgets/>{typeof props.onInsertWidgetSvg==='function'&&<button type="button" className="ml-capture-widget" onClick={()=>{const svg=document.querySelector('.ml-lab svg');if(svg){const c=svg.cloneNode(true) as SVGSVGElement;c.setAttribute('xmlns','http://www.w3.org/2000/svg');const title=document.querySelector('.ml-lab .tabs button.active')?.textContent||'数学实验';props.onInsertWidgetSvg(c.outerHTML,title);B('已截入当前页 · '+title)}}}>截入当前页</button>}</div>:<>
  <input className="query" placeholder="搜名称、知识点或关键词" value={q} onChange={e=>{Q(e.target.value);N(32)}}/>
  <div className="filters">{pick('全部分类',cat,v=>{C(v);V('')},rows.map(v=>v.category))}{pick('学段',stage,v=>{S(v);V('')},rows.flatMap(v=>v.stage.split(' ')))}{pick('类型',type,v=>{Y(v);V('')},rows.map(v=>v.type))}</div>
  {mode==='教学'&&<div className="filters">{pick('全部知识点',topic,V,rows.filter(v=>(!cat||v.category===cat)&&(!stage||v.stage.includes(stage))&&(!type||v.type===type)).map(v=>v.topic))}</div>}
@@ -100,7 +100,7 @@ export function LibraryPanel(props){
  {msg&&<div role="status">{msg}</div>}
  <div className="cards" key={mode+cat+stage+q+type+topic}>
  {filtered.slice(0,count).map(item=><div key={item.id} className="tile">
- <button className="item" title={item.name} onClick={()=>{try{insert(api,item);save('recent',[item.id,...recent.filter(t=>t!==item.id)].slice(0,50),H);B('已插入 · '+item.name);if(innerWidth<720)props.onClose()}catch(e){B('插入失败 · '+e.message)}}}>
+ <button className="item" title={item.name} onClick={()=>{try{if(typeof props.onInsertItem==='function')props.onInsertItem(item);else insert(api,item);save('recent',[item.id,...recent.filter(t=>t!==item.id)].slice(0,50),H);B('已插入 · '+item.name);if(innerWidth<720)props.onClose()}catch(e){B('插入失败 · '+e.message)}}}>
  <img loading="lazy" alt="" src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(draw(item.elements))}/><strong>{item.name}</strong><small>{item.category}</small></button>
  <button className="star" aria-label={'收藏 '+item.name} aria-pressed={fav.includes(item.id)} onClick={()=>save('fav',fav.includes(item.id)?fav.filter(t=>t!==item.id):[item.id,...fav],F)}>{fav.includes(item.id)?'★':'☆'}</button>
  {mode==='我的'&&<button className="remove" onClick={()=>{if(confirm('从个人库移除“'+item.name+'”？'))persist(custom.filter(v=>v.id!==item.id))}}>移除</button>}

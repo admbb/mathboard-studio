@@ -3,6 +3,7 @@ import { getStroke } from "perfect-freehand";
 import { uid, mm, formats, paperSVG } from "../notebook/model";
 import { svgToDataUrl } from "../src/core/elementFactory";
 import { sha256Hex } from "../sdk/hash";
+import { drawShapeCanvas, isShape } from "./shapes";
 
 export const W = 210 * mm,
   H = 297 * mm;
@@ -470,6 +471,8 @@ export async function exportPdf(doc, progress, opt = {}) {
     return im;
   };
 
+  const renderOverlayItems = (g, items) => renderPageItemsCanvas(g, items, img);
+
   for (let step = 0; step < indices.length; step++) {
     const p = doc.pages[indices[step]];
     if (!p) continue;
@@ -513,16 +516,7 @@ export async function exportPdf(doc, progress, opt = {}) {
           c.height = Math.round(ph * 2);
           const g = c.getContext("2d");
           g.scale(2, 2);
-          for (const e of items) {
-            g.save();
-            g.translate(e.x, e.y);
-            g.globalAlpha = (e.opacity ?? 100) / 100;
-            if (e.type === "freedraw") {
-              g.fillStyle = e.strokeColor;
-              g.fill(new Path2D(pathOf(e)));
-            } else g.drawImage(await img(e.url), 0, 0, e.width, e.height);
-            g.restore();
-          }
+          await renderOverlayItems(g, items);
           const overlayPng = await out.embedPng(
             await (await new Promise((r) => c.toBlob(r))).arrayBuffer(),
           );
@@ -561,16 +555,7 @@ export async function exportPdf(doc, progress, opt = {}) {
           c.height = Math.round(ph * 2);
           const g = c.getContext("2d");
           g.scale(2, 2);
-          for (const e of items) {
-            g.save();
-            g.translate(e.x, e.y);
-            g.globalAlpha = (e.opacity ?? 100) / 100;
-            if (e.type === "freedraw") {
-              g.fillStyle = e.strokeColor;
-              g.fill(new Path2D(pathOf(e)));
-            } else g.drawImage(await img(e.url), 0, 0, e.width, e.height);
-            g.restore();
-          }
+          await renderOverlayItems(g, items);
           const overlayPng = await out.embedPng(
             await (await new Promise((r) => c.toBlob(r))).arrayBuffer(),
           );
@@ -602,16 +587,7 @@ export async function exportPdf(doc, progress, opt = {}) {
           bg.height * z,
         );
       }
-      for (const e of items) {
-        g.save();
-        g.translate(e.x, e.y);
-        g.globalAlpha = (e.opacity ?? 100) / 100;
-        if (e.type === "freedraw") {
-          g.fillStyle = e.strokeColor;
-          g.fill(new Path2D(pathOf(e)));
-        } else g.drawImage(await img(e.url), 0, 0, e.width, e.height);
-        g.restore();
-      }
+      await renderOverlayItems(g, items);
       const png = await out.embedPng(
         await (await new Promise((r) => c.toBlob(r))).arrayBuffer(),
       );
@@ -674,4 +650,68 @@ export async function exportPdf(doc, progress, opt = {}) {
   a.download = doc.title + suffix + ".pdf";
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+async function renderPageItemsCanvas(g, items, imgLoad) {
+  for (const e of items) {
+    if (e.type === "freedraw") {
+      g.save();
+      g.translate(e.x, e.y);
+      g.globalAlpha = (e.opacity ?? 100) / 100;
+      g.fillStyle = e.strokeColor;
+      g.fill(new Path2D(pathOf(e)));
+      g.restore();
+    } else if (e.type === "image" && e.url) {
+      g.save();
+      g.translate(e.x + e.width / 2, e.y + e.height / 2);
+      if (e.angle) g.rotate(e.angle);
+      g.globalAlpha = (e.opacity ?? 100) / 100;
+      g.drawImage(
+        await imgLoad(e.url),
+        -e.width / 2,
+        -e.height / 2,
+        e.width,
+        e.height,
+      );
+      g.restore();
+    } else if (isShape(e)) {
+      drawShapeCanvas(g, e);
+    }
+  }
+}
+
+export async function exportPagePng(doc, page) {
+  const { w: pw, h: ph } = pageSize(page);
+  const c = document.createElement("canvas");
+  c.width = Math.round(pw * 2);
+  c.height = Math.round(ph * 2);
+  const g = c.getContext("2d");
+  g.scale(2, 2);
+  g.fillStyle = "#ffffff";
+  g.fillRect(0, 0, pw, ph);
+  const imgLoad = async (u) => {
+    const im = new Image();
+    im.src = u;
+    await im.decode();
+    return im;
+  };
+  const bg = await imgLoad(await background(page, 2));
+  const z = Math.min(pw / bg.width, ph / bg.height);
+  g.drawImage(
+    bg,
+    (pw - bg.width * z) / 2,
+    (ph - bg.height * z) / 2,
+    bg.width * z,
+    bg.height * z,
+  );
+  await renderPageItemsCanvas(g, page.items || [], imgLoad);
+  const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+  c.width = c.height = 0;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  const pageIdx = Math.max(1, doc.pages.indexOf(page) + 1);
+  a.download = (doc.title || "数学笔记") + "-P" + pageIdx + ".png";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }

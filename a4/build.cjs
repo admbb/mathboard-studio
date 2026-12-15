@@ -8,6 +8,7 @@ const outdir = path.resolve(
 );
 fs.mkdirSync(outdir, { recursive: true });
 require("esbuild").buildSync({
+  nodePaths: [path.resolve(__dirname, "../node_modules")],
   entryPoints: [path.join(__dirname, "app.jsx")],
   outdir,
   jsx: "automatic",

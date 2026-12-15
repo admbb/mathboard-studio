@@ -40,6 +40,19 @@ import {
   Search,
   Calculator,
   Compass,
+  Shapes,
+  ChartSpline,
+  Focus,
+  Minimize2,
+  MoveUpRight,
+  Minus,
+  Circle,
+  Square,
+  Diamond,
+  Type,
+  Image as ImageIcon,
+  FileImage,
+  FlaskConical,
 } from "lucide-react";
 import {
   W,
@@ -60,20 +73,39 @@ import {
   relinkPdf,
   searchPdfText,
   exportPdf,
+  exportPagePng,
   setWriting,
 } from "./pages";
 import { exportA4MathNote, importA4MathNote } from "./archive";
 import { uid, mm, formats, papers, modify } from "../notebook/model";
 import { applyTool } from "../notebook/ink";
-import { createImageElement } from "../src/core/elementFactory";
+import { createImageElement, svgToDataUrl } from "../src/core/elementFactory";
 import { formula } from "./formula";
 import { Mer } from "../Mer";
 import FormulaModal from "./FormulaModal";
+import {
+  SHAPE_TYPES,
+  isShape,
+  makeShapeElement,
+  makeTextElement,
+  measureTextBox,
+  arrowHeadPoints,
+  scaleElementToBox,
+  drawShapeCanvas,
+} from "./shapes";
+import { draw as drawLibSvg, bounds as libBounds } from "../../MathLibrary/sources/preview.cjs";
+import "../src/ui/library.css";
 import "katex/dist/katex.min.css";
 import "./paper.css";
 
 const Calc = React.lazy(() => import("../calc/Calc"));
 const GeoAdapter = React.lazy(() => import("./GeoAdapter"));
+const GraphPanel = React.lazy(() =>
+  import("../src/ui/GraphPanel").then((m) => ({ default: m.GraphPanel })),
+);
+const LibraryPanel = React.lazy(() =>
+  import("../src/ui/LibraryPanel").then((m) => ({ default: m.LibraryPanel })),
+);
 
 const colors = ["#192534", "#205fc9", "#cb3547", "#178663", "#854ec0"];
 const marker = ["#ffda21", "#8ceb46", "#ff859c", "#53caff", "#bba2fa"];
@@ -151,25 +183,173 @@ const Bounds = (items) => {
   };
 };
 
+function clonePageItems(items, targetPageId, dx = 0, dy = 0, pw = Infinity, ph = Infinity) {
+  const groups = new Map();
+  const remap = (g) => {
+    if (!groups.has(g)) groups.set(g, uid());
+    return groups.get(g);
+  };
+  return items.map((e) => {
+    const nx = dx ? Math.max(0, Math.min(pw - (e.width || 0), e.x + dx)) : e.x;
+    const ny = dy ? Math.max(0, Math.min(ph - (e.height || 0), e.y + dy)) : e.y;
+    return {
+      ...e,
+      id: uid(),
+      x: nx,
+      y: ny,
+      groupIds: (e.groupIds || []).map(remap),
+      customData: e.customData
+        ? {
+            ...e.customData,
+            ...(e.customData.layoutGroup
+              ? { layoutGroup: remap(e.customData.layoutGroup) }
+              : {}),
+            ...(e.customData.videoFrame
+              ? {
+                  videoFrame: {
+                    ...e.customData.videoFrame,
+                    pageId: targetPageId,
+                  },
+                }
+              : {}),
+          }
+        : e.customData,
+    };
+  });
+}
+
 const Mark = React.memo(function Mark({ e }) {
-  return e.type === "freedraw" ? (
-    <path
-      fill={e.strokeColor}
-      opacity={(e.opacity ?? 100) / 100}
-      d={pathOf(e)}
-      transform={"translate(" + e.x + " " + e.y + ")"}
-    />
-  ) : (
-    <image
-      x={e.x}
-      y={e.y}
-      width={e.width}
-      height={e.height}
-      href={e.url}
-      opacity={(e.opacity ?? 100) / 100}
-      preserveAspectRatio="none"
-    />
-  );
+  if (e.type === "freedraw") {
+    return (
+      <path
+        fill={e.strokeColor}
+        opacity={(e.opacity ?? 100) / 100}
+        d={pathOf(e)}
+        transform={"translate(" + e.x + " " + e.y + ")"}
+      />
+    );
+  }
+  if (e.type === "image") {
+    return (
+      <image
+        x={e.x}
+        y={e.y}
+        width={e.width}
+        height={e.height}
+        href={e.url}
+        opacity={(e.opacity ?? 100) / 100}
+        preserveAspectRatio="none"
+      />
+    );
+  }
+  const w = e.width || 0;
+  const h = e.height || 0;
+  const op = (e.opacity ?? 100) / 100;
+  const fg = e.strokeColor || "#192534";
+  const bg =
+    e.backgroundColor && e.backgroundColor !== "transparent"
+      ? e.backgroundColor
+      : "none";
+  const sw = e.strokeWidth || 2;
+  const dash = e.strokeStyle === "dashed" ? "6 5" : undefined;
+  const rot = e.angle
+    ? ` rotate(${(e.angle * 180) / Math.PI} ${w / 2} ${h / 2})`
+    : "";
+  const tf = `translate(${e.x} ${e.y})${rot}`;
+
+  if (e.type === "rectangle") {
+    return (
+      <rect
+        x={0}
+        y={0}
+        width={w}
+        height={h}
+        rx={e.roundness ? Math.min(8, w / 4, h / 4) : 0}
+        transform={tf}
+        stroke={fg}
+        strokeWidth={sw}
+        strokeDasharray={dash}
+        fill={bg}
+        opacity={op}
+      />
+    );
+  }
+  if (e.type === "ellipse") {
+    return (
+      <ellipse
+        cx={w / 2}
+        cy={h / 2}
+        rx={Math.max(1, w / 2)}
+        ry={Math.max(1, h / 2)}
+        transform={tf}
+        stroke={fg}
+        strokeWidth={sw}
+        strokeDasharray={dash}
+        fill={bg}
+        opacity={op}
+      />
+    );
+  }
+  if (e.type === "diamond") {
+    return (
+      <polygon
+        points={`${w / 2},0 ${w},${h / 2} ${w / 2},${h} 0,${h / 2}`}
+        transform={tf}
+        stroke={fg}
+        strokeWidth={sw}
+        strokeDasharray={dash}
+        fill={bg}
+        opacity={op}
+      />
+    );
+  }
+  if (e.type === "line" || e.type === "arrow") {
+    const pts = e.points?.length >= 2 ? e.points : [[0, 0], [w, h]];
+    const head =
+      e.type === "arrow" && e.endArrowhead !== null
+        ? arrowHeadPoints(pts, sw)
+        : null;
+    return (
+      <g transform={tf} opacity={op}>
+        <polyline
+          points={pts.map((p) => p.join(",")).join(" ")}
+          fill="none"
+          stroke={fg}
+          strokeWidth={sw}
+          strokeDasharray={dash}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        {head && (
+          <polygon
+            points={head.map((p) => p.join(",")).join(" ")}
+            fill={fg}
+          />
+        )}
+      </g>
+    );
+  }
+  if (e.type === "text") {
+    const fs = e.fontSize || 20;
+    const lh = e.lineHeight || 1.35;
+    const lines = String(e.text || "").split(/\r?\n/);
+    return (
+      <text
+        transform={tf}
+        fill={fg}
+        fontSize={fs}
+        fontFamily='"PingFang SC","Microsoft YaHei",sans-serif'
+        opacity={op}
+      >
+        {lines.map((line, i) => (
+          <tspan key={i} x={2} y={2 + fs * 0.85 + i * fs * lh}>
+            {line || " "}
+          </tspan>
+        ))}
+      </text>
+    );
+  }
+  return null;
 });
 
 function Page({ page, small = false, scale = 1, bgNonce = 0, children }) {
@@ -414,7 +594,16 @@ function App() {
     [calcOpen, setCalcOpen] = useState(false),
     [calcSeed, setCalcSeed] = useState(null),
     [geoOrigin, setGeoOrigin] = useState(""),
-    [geoSession, setGeoSession] = useState(null);
+    [geoSession, setGeoSession] = useState(null),
+    [shapeMenu, setShapeMenu] = useState(false),
+    [toolsMenu, setToolsMenu] = useState(false),
+    [shapeFill, setShapeFill] = useState(false),
+    [shapeDash, setShapeDash] = useState(false),
+    [focusMode, setFocusMode] = useState(false),
+    [textEditor, setTextEditor] = useState(null),
+    [ctxMenu, setCtxMenu] = useState(null),
+    [graphModal, setGraphModal] = useState(null),
+    [libModal, setLibModal] = useState("");
 
   const area = useRef(),
     surface = useRef(),
@@ -429,7 +618,8 @@ function App() {
     last = useRef(),
     saved = useRef(null),
     saveTimer = useRef(null),
-    pendingDoc = useRef(null);
+    pendingDoc = useRef(null),
+    clipboardRef = useRef([]);
 
   const page = doc?.pages.find((p) => p.id === doc.active),
     idx = doc?.pages.indexOf(page),
@@ -553,6 +743,12 @@ function App() {
     setMissingBanner("");
     setCalcOpen(false);
     setGeoSession(null);
+    setShapeMenu(false);
+    setToolsMenu(false);
+    setTextEditor(null);
+    setCtxMenu(null);
+    setGraphModal(null);
+    setLibModal("");
     files.current = {};
     persist(next, null, false);
   }
@@ -691,38 +887,13 @@ function App() {
 
   function add(copy = false, customSpec = null) {
     const a = doc.pages.slice(),
-      nextId = uid(),
-      groups = new Map(),
-      remap = (g) => {
-        if (!groups.has(g)) groups.set(g, uid());
-        return groups.get(g);
-      };
+      nextId = uid();
     const p = copy
       ? {
           ...page,
           id: nextId,
           star: false,
-          items: page.items.map((e) => ({
-            ...e,
-            id: uid(),
-            groupIds: (e.groupIds || []).map(remap),
-            customData: e.customData
-              ? {
-                  ...e.customData,
-                  ...(e.customData.layoutGroup
-                    ? { layoutGroup: remap(e.customData.layoutGroup) }
-                    : {}),
-                  ...(e.customData.videoFrame
-                    ? {
-                        videoFrame: {
-                          ...e.customData.videoFrame,
-                          pageId: nextId,
-                        },
-                      }
-                    : {}),
-                }
-              : e.customData,
-          })),
+          items: clonePageItems(page.items, nextId),
         }
       : sheet(
           customSpec?.paper || page.paper,
@@ -785,6 +956,9 @@ function App() {
     I([]);
     T(t);
     O(false);
+    setShapeMenu(false);
+    setToolsMenu(false);
+    setCtxMenu(null);
     if (innerWidth < 760) R(false);
   }
 
@@ -848,17 +1022,19 @@ function App() {
     }
   }, [page, ids]);
 
-  function put(tex, svg, w, h, old = null) {
-    const k = Math.min(1, (pw - 48) / w, (ph - 48) / h);
+  function placeImageElement(svg, w, h, metadata, old = null, directUrl = "") {
+    const k = Math.min(1, (pw - 48) / Math.max(1, w), (ph - 48) / Math.max(1, h));
+    const width = Math.max(16, w * k);
+    const height = Math.max(16, h * k);
     const { element, fileEntry } = createImageElement({
-      svg,
-      width: w * k,
-      height: h * k,
-      x: old?.x ?? (pw - w * k) / 2,
-      y: old?.y ?? (ph - h * k) / 2,
-      metadata: { excalimath_latex: tex, excalimath_type: "equation" },
+      svg: svg || "",
+      width,
+      height,
+      x: old?.x ?? (pw - width) / 2,
+      y: old?.y ?? (ph - height) / 2,
+      metadata,
     });
-    const e = { ...element, url: fileEntry.dataURL };
+    const e = { ...element, url: directUrl || fileEntry.dataURL };
     e.x = Math.max(0, Math.min(e.x, pw - e.width));
     e.y = Math.max(0, Math.min(e.y, ph - e.height));
     change(
@@ -869,6 +1045,135 @@ function App() {
       },
       [e.id],
     );
+    T("rect");
+  }
+
+  function put(tex, svg, w, h, old = null) {
+    placeImageElement(
+      svg,
+      w,
+      h,
+      { excalimath_latex: tex, excalimath_type: "equation" },
+      old,
+    );
+  }
+
+  function putGraph(config, svg, w, h, old = null) {
+    placeImageElement(
+      svg,
+      w,
+      h,
+      {
+        excalimath_type: "graph",
+        excalimath_source: "graph-panel",
+        excalimath_graph_config: JSON.stringify(config),
+      },
+      old,
+    );
+  }
+
+  function putLibItem(item) {
+    const [a, b, c, d] = libBounds(item.elements);
+    const rawW = Math.max(48, Math.ceil(c - a + 24));
+    const rawH = Math.max(48, Math.ceil(d - b + 24));
+    const svg = drawLibSvg(item.elements, rawW, rawH);
+    const k = Math.min(1, 320 / rawW, (pw - 64) / rawW, (ph - 64) / rawH);
+    placeImageElement(svg, rawW * k, rawH * k, { excalimath_lib: item.name });
+  }
+
+  function putLegacyShape(shape) {
+    if (shape.svg) {
+      placeImageElement(shape.svg, shape.svgWidth || 120, shape.svgHeight || 80, {
+        excalimath_lib: shape.name,
+      });
+    } else if (shape.elements?.length) {
+      putLibItem({ name: shape.name, elements: shape.elements });
+    }
+  }
+
+  function pickLocalImage() {
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.accept = "image/png,image/jpeg,image/webp,image/gif,image/svg+xml";
+    picker.onchange = () => {
+      const f = picker.files?.[0];
+      if (!f) return;
+      if (f.size > 20 * 1024 * 1024) {
+        E("图片超过 20 MB 上限");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const url = String(reader.result || "");
+          const im = new Image();
+          im.src = url;
+          await im.decode();
+          const maxW = Math.min(pw - 64, 540);
+          const maxH = Math.min(ph - 64, 540);
+          const k = Math.min(1, maxW / im.naturalWidth, maxH / im.naturalHeight);
+          placeImageElement(
+            "",
+            im.naturalWidth * k,
+            im.naturalHeight * k,
+            { sourceName: f.name },
+            null,
+            url,
+          );
+        } catch {
+          E("无法读取该图片");
+        }
+      };
+      reader.readAsDataURL(f);
+    };
+    picker.click();
+  }
+
+  function hitTestItem(x, y, predicate = null) {
+    return page.items.findLast(
+      (i) =>
+        x >= i.x - 4 &&
+        y >= i.y - 4 &&
+        x <= i.x + i.width + 4 &&
+        y <= i.y + i.height + 4 &&
+        (!predicate || predicate(i)),
+    );
+  }
+
+  function commitTextEditor() {
+    if (!textEditor) return;
+    const trimmed = textEditor.value.replace(/\s+$/g, "");
+    if (!trimmed.trim()) {
+      if (textEditor.target) {
+        change({ items: page.items.filter((i) => i.id !== textEditor.target.id) });
+      }
+      setTextEditor(null);
+      return;
+    }
+    if (textEditor.target) {
+      const box = measureTextBox(trimmed, textEditor.fontSize, textEditor.target.lineHeight || 1.35);
+      const updated = modify(textEditor.target, {
+        text: trimmed,
+        originalText: trimmed,
+        fontSize: textEditor.fontSize,
+        strokeColor: textEditor.color,
+        width: Math.min(pw - textEditor.target.x, box.width),
+        height: box.height,
+      });
+      change(
+        { items: page.items.map((i) => (i.id === updated.id ? updated : i)) },
+        [updated.id],
+      );
+    } else {
+      const created = makeTextElement(textEditor.x, textEditor.y, trimmed, {
+        fontSize: textEditor.fontSize,
+        strokeColor: textEditor.color,
+      });
+      created.x = Math.max(0, Math.min(pw - created.width, created.x));
+      created.y = Math.max(0, Math.min(ph - created.height, created.y));
+      change({ items: [...page.items, created] }, [created.id]);
+    }
+    setTextEditor(null);
     T("rect");
   }
 
@@ -899,7 +1204,12 @@ function App() {
   }
 
   function hitResizeHandle(x, y) {
-    if (sel.length !== 1 || sel[0].locked || sel[0].type !== "image" || !bounds)
+    if (
+      sel.length !== 1 ||
+      sel[0].locked ||
+      (sel[0].type !== "image" && !isShape(sel[0])) ||
+      !bounds
+    )
       return null;
     const rad = Math.max(10, 14 / scale);
     const corners = [
@@ -999,15 +1309,18 @@ function App() {
         preview();
         return;
       }
-      const hit = page.items.findLast(
+      const hit = hitTestItem(
+        x,
+        y,
         (i) =>
-          (i.customData?.mathObject ||
+          i.type === "image" ||
+          isShape(i) ||
+          !!(
+            i.customData?.mathObject ||
             i.customData?.videoFrame ||
-            i.customData?.geogebra) &&
-          x >= i.x &&
-          y >= i.y &&
-          x <= i.x + i.width &&
-          y <= i.y + i.height,
+            i.customData?.geogebra ||
+            i.customData?.excalimath_type
+          ),
       );
       if (hit && !ids.includes(hit.id)) {
         I(
@@ -1027,6 +1340,18 @@ function App() {
       x <= bounds.x + bounds.width + 6 &&
       y >= bounds.y - 6 &&
       y <= bounds.y + bounds.height + 6;
+    if (!penEraser && !moving && tool === "text") {
+      I([]);
+      setTextEditor({
+        x: Math.max(8, Math.min(pw - 180, x)),
+        y: Math.max(8, Math.min(ph - 44, y)),
+        value: "",
+        target: null,
+        fontSize: 20,
+        color: prefs.pen,
+      });
+      return;
+    }
     surface.current.setPointerCapture(e.pointerId);
     if (!moving) I([]);
     const activeMode = penEraser ? "pixel" : moving ? "move" : tool;
@@ -1046,6 +1371,7 @@ function App() {
             )
           : null,
       bypass: e.altKey,
+      constrain: e.shiftKey,
       mode: activeMode,
       sim: e.pointerType !== "pen",
       delta: [0, 0],
@@ -1081,39 +1407,72 @@ function App() {
     ctx.lineWidth = 1.4 / scale;
     ctx.setLineDash([5 / scale, 3 / scale]);
     if (g.mode === "resize") {
+      const targetEl = sel[0];
+      const freeShape =
+        targetEl &&
+        isShape(targetEl) &&
+        targetEl.type !== "text" &&
+        !g.constrain;
       const [ax, ay] = g.anchor;
-      const dx = g.corner.includes("w") ? ax - u : u - ax;
-      const dy = g.corner.includes("n") ? ay - v : v - ay;
-      const ratio = g.orig.width / Math.max(1, g.orig.height);
-      const rawW = Math.max(16, dx, dy * ratio);
       const pageBox = { x: 0, y: 0, width: pw, height: ph };
-      const res = g.snap
-        ? g.snap.snapResize(
-            g.orig,
-            rawW,
-            rawW / ratio,
-            scale,
-            g.corner,
-            g.bypass || g.pts.length === 1,
-          )
-        : (() => {
-            const maxW = g.corner.includes("w") ? ax : pw - ax;
-            const maxH = g.corner.includes("n") ? ay : ph - ay;
-            const w = Math.min(rawW, maxW, maxH * ratio);
-            const h = w / ratio;
-            return {
-              x: g.corner.includes("w") ? ax - w : ax,
-              y: g.corner.includes("n") ? ay - h : ay,
-              width: w,
-              height: h,
-              guides: [],
-            };
-          })();
+      let res;
+      if (freeShape) {
+        const nx = Math.max(0, Math.min(pw, u));
+        const ny = Math.max(0, Math.min(ph, v));
+        const minW = ["line", "arrow"].includes(targetEl.type) ? 4 : 16;
+        const left = g.corner.includes("w") ? Math.min(nx, ax - minW) : ax;
+        const right = g.corner.includes("w") ? ax : Math.max(nx, ax + minW);
+        const top = g.corner.includes("n") ? Math.min(ny, ay - minW) : ay;
+        const bottom = g.corner.includes("n") ? ay : Math.max(ny, ay + minW);
+        res = {
+          x: left,
+          y: top,
+          width: right - left,
+          height: bottom - top,
+          guides: [],
+        };
+      } else {
+        const dx = g.corner.includes("w") ? ax - u : u - ax;
+        const dy = g.corner.includes("n") ? ay - v : v - ay;
+        const ratio = g.orig.width / Math.max(1, g.orig.height);
+        const rawW = Math.max(16, dx, dy * ratio);
+        res = g.snap
+          ? g.snap.snapResize(
+              g.orig,
+              rawW,
+              rawW / ratio,
+              scale,
+              g.corner,
+              g.bypass || g.pts.length === 1,
+            )
+          : (() => {
+              const maxW = g.corner.includes("w") ? ax : pw - ax;
+              const maxH = g.corner.includes("n") ? ay : ph - ay;
+              const w = Math.min(rawW, maxW, maxH * ratio);
+              const h = w / ratio;
+              return {
+                x: g.corner.includes("w") ? ax - w : ax,
+                y: g.corner.includes("n") ? ay - h : ay,
+                width: w,
+                height: h,
+                guides: [],
+              };
+            })();
+      }
       g.box = { x: res.x, y: res.y, width: res.width, height: res.height };
       ctx.strokeRect(res.x, res.y, res.width, res.height);
       if (res.guides.length || pageGuides.length) {
         paintGuides(ctx, scale, res, res, pageBox, pageGuides);
       }
+    } else if (["line", "arrow", "rectangle", "ellipse", "diamond"].includes(g.mode)) {
+      const previewEl = makeShapeElement(g.mode, x, y, u, v, {
+        strokeColor: prefs.pen,
+        backgroundColor: shapeFill ? prefs.pen + "22" : "transparent",
+        strokeWidth: prefs.penWidth,
+        strokeStyle: shapeDash ? "dashed" : "solid",
+        constrain: g.constrain,
+      });
+      drawShapeCanvas(ctx, previewEl);
     } else if (g.mode === "move") {
       const dx = Math.max(
           -bounds.x,
@@ -1175,6 +1534,7 @@ function App() {
     const g = gesture.current;
     if (g?.id !== e.pointerId) return;
     g.bypass = e.altKey;
+    g.constrain = e.shiftKey;
     const samples = e.nativeEvent.getCoalescedEvents?.();
     for (const pt of samples?.length ? samples : [e]) {
       const a = point(pt),
@@ -1213,13 +1573,30 @@ function App() {
           simulatePressure: g.sim,
         });
         change({ items: [...page.items, item] }, [], true);
+      } else if (["line", "arrow", "rectangle", "ellipse", "diamond"].includes(g.mode)) {
+        const [sx, sy] = pts[0],
+          [ex, ey] = pts.at(-1);
+        if (Math.hypot(ex - sx, ey - sy) >= 6) {
+          const item = makeShapeElement(g.mode, sx, sy, ex, ey, {
+            strokeColor: prefs.pen,
+            backgroundColor: shapeFill ? prefs.pen + "22" : "transparent",
+            strokeWidth: prefs.penWidth,
+            strokeStyle: shapeDash ? "dashed" : "solid",
+            constrain: g.constrain,
+          });
+          item.x = Math.max(0, Math.min(pw - item.width, item.x));
+          item.y = Math.max(0, Math.min(ph - item.height, item.y));
+          change({ items: [...page.items, item] }, [item.id]);
+          T("rect");
+        }
       } else if (g.mode === "resize") {
         const target = sel[0];
         if (target && g.box) {
+          const scaled = scaleElementToBox(target, g.box);
           change(
             {
               items: page.items.map((el) =>
-                el.id === target.id ? modify(el, g.box) : el,
+                el.id === target.id ? modify(el, scaled) : el,
               ),
             },
             [target.id],
@@ -1280,10 +1657,13 @@ function App() {
         formulaEdit ||
         calcOpen ||
         geoSession ||
+        graphModal ||
+        libModal ||
+        textEditor ||
         editingTitle ||
         busy ||
         gesture.current ||
-        e.target.matches("input,textarea,select")
+        e.target.matches("input,textarea,select,math-field")
       )
         return;
       if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") {
@@ -1292,12 +1672,59 @@ function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.code === "KeyY") {
         e.preventDefault();
         undo(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.code === "KeyC" && sel.length) {
+        e.preventDefault();
+        clipboardRef.current = sel;
+        S("已复制 " + sel.length + " 项");
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.code === "KeyV" &&
+        clipboardRef.current.length
+      ) {
+        e.preventDefault();
+        const cloned = clonePageItems(
+          clipboardRef.current,
+          page.id,
+          16,
+          16,
+          pw,
+          ph,
+        );
+        change({ items: [...page.items, ...cloned] }, cloned.map((el) => el.id));
+      } else if ((e.ctrlKey || e.metaKey) && e.code === "KeyD" && sel.length) {
+        e.preventDefault();
+        const cloned = clonePageItems(sel, page.id, 16, 16, pw, ph);
+        change({ items: [...page.items, ...cloned] }, cloned.map((el) => el.id));
       } else if (e.ctrlKey && e.shiftKey && e.code === "KeyM") {
         e.preventDefault();
         recognize();
       } else if (e.key === "PageDown" || e.key === "PageUp") {
         e.preventDefault();
         go(doc.pages[idx + (e.key === "PageDown" ? 1 : -1)]);
+      } else if (
+        ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key) &&
+        sel.length > 0 &&
+        !sel.some((el) => el.locked)
+      ) {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        const dx =
+          e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
+        const dy =
+          e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
+        change(
+          {
+            items: page.items.map((el) =>
+              ids.includes(el.id)
+                ? modify(el, {
+                    x: Math.max(0, Math.min(pw - (el.width || 0), el.x + dx)),
+                    y: Math.max(0, Math.min(ph - (el.height || 0), el.y + dy)),
+                  })
+                : el,
+            ),
+          },
+          ids,
+        );
       } else if (
         (e.key === "Delete" || e.key === "Backspace") &&
         sel.length > 0 &&
@@ -1306,9 +1733,28 @@ function App() {
         e.preventDefault();
         change({ items: page.items.filter((el) => !ids.includes(el.id)) });
       } else if (e.key === "Escape") {
+        if (focusMode) setFocusMode(false);
         if (innerWidth < 760) R(false);
         I([]);
         O(false);
+        setShapeMenu(false);
+        setToolsMenu(false);
+        setCtxMenu(null);
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const map = {
+          v: "rect",
+          h: "hand",
+          p: "pen",
+          e: "pixel",
+          l: "line",
+          a: "arrow",
+          r: "rectangle",
+          o: "ellipse",
+          d: "diamond",
+          t: "text",
+        };
+        const mapped = map[e.key.toLowerCase()];
+        if (mapped) select(mapped);
       }
     }
     window.addEventListener("keydown", key);
@@ -1346,6 +1792,17 @@ function App() {
     sel.length === 1 && sel[0]?.customData?.geogebra?.schema === 1
       ? sel[0]
       : null;
+  const graphSel =
+    sel.length === 1 && sel[0]?.customData?.excalimath_type === "graph"
+      ? sel[0]
+      : null;
+  const shapeSel =
+    sel.length === 1 && isShape(sel[0]) && !sel[0].locked ? sel[0] : null;
+  const isDarkTheme =
+    prefs.theme === "dark" ||
+    (prefs.theme === "system" &&
+      typeof matchMedia === "function" &&
+      matchMedia("(prefers-color-scheme: dark)").matches);
 
   function openCalc(seed = null) {
     setCalcSeed(seed);
@@ -1370,8 +1827,15 @@ function App() {
   });
 
   return (
-    <div className={prefs.lefty ? "a4-root lefty" : "a4-root"}>
-      <header className="top">
+    <div
+      className={
+        "a4-root" +
+        (prefs.lefty ? " lefty" : "") +
+        (focusMode ? " focus-mode" : "")
+      }
+    >
+      {!focusMode && (
+        <header className="top">
         <div className="group">
           <Switch
             paper
@@ -1514,6 +1978,16 @@ function App() {
               )}
             </Btn>
           ))}
+          <Btn
+            name="图形工具"
+            icon={Shapes}
+            on={shapeMenu || SHAPE_TYPES.includes(tool)}
+            onClick={() => {
+              setShapeMenu((v) => !v);
+              setToolsMenu(false);
+              O(false);
+            }}
+          />
         </div>
         <div className="group palette">
           {(kind === "pen" ? colors : marker).map((c, i) => (
@@ -1565,6 +2039,16 @@ function App() {
             icon={FileDown}
             onClick={() => run(() => exportPdf(doc, S, { mode: exportMode }))}
           />
+          <Btn
+            name="教学工具"
+            icon={ChartSpline}
+            on={toolsMenu}
+            onClick={() => {
+              setToolsMenu((v) => !v);
+              setShapeMenu(false);
+              O(false);
+            }}
+          />
         </div>
         <input
           hidden
@@ -1582,6 +2066,111 @@ function App() {
           }}
         />
       </header>
+      )}
+
+      {shapeMenu && !focusMode && (
+        <section className="popover-bar shape-popover" role="toolbar" aria-label="图形与文字工具">
+          {[
+            ["line", "线段 (L)", Minus],
+            ["arrow", "箭头 (A)", MoveUpRight],
+            ["rectangle", "矩形 (R)", Square],
+            ["ellipse", "椭圆 (O)", Circle],
+            ["diamond", "菱形 (D)", Diamond],
+            ["text", "文字 (T)", Type],
+          ].map(([k, label, icon]) => (
+            <Btn
+              key={k}
+              name={label}
+              icon={icon}
+              on={tool === k}
+              onClick={() => select(k)}
+            >
+              <span>{label.split(" ")[0]}</span>
+            </Btn>
+          ))}
+          <Btn
+            name="插入图片"
+            icon={ImageIcon}
+            onClick={() => {
+              setShapeMenu(false);
+              pickLocalImage();
+            }}
+          >
+            <span>图片</span>
+          </Btn>
+          <label className="pop-check">
+            <input
+              type="checkbox"
+              checked={shapeDash}
+              onChange={(e) => setShapeDash(e.target.checked)}
+            />
+            虚线
+          </label>
+          <label className="pop-check">
+            <input
+              type="checkbox"
+              checked={shapeFill}
+              onChange={(e) => setShapeFill(e.target.checked)}
+            />
+            淡填充
+          </label>
+        </section>
+      )}
+
+      {toolsMenu && !focusMode && (
+        <section className="popover-bar tools-popover" role="toolbar" aria-label="教学扩展工具">
+          <Btn
+            name="函数绘图"
+            icon={ChartSpline}
+            onClick={() => {
+              setToolsMenu(false);
+              setGraphModal({ config: null, target: null });
+            }}
+          >
+            <span>函数绘图</span>
+          </Btn>
+          <Btn
+            name="教学素材"
+            icon={Shapes}
+            onClick={() => {
+              setToolsMenu(false);
+              setLibModal("教学");
+            }}
+          >
+            <span>教学素材</span>
+          </Btn>
+          <Btn
+            name="数学实验"
+            icon={FlaskConical}
+            onClick={() => {
+              setToolsMenu(false);
+              setLibModal("实验");
+            }}
+          >
+            <span>数学实验</span>
+          </Btn>
+          <Btn
+            name="导出当前页 PNG"
+            icon={FileImage}
+            onClick={() => {
+              setToolsMenu(false);
+              run(() => exportPagePng(doc, page));
+            }}
+          >
+            <span>导出图片</span>
+          </Btn>
+          <Btn
+            name="专注书写"
+            icon={Focus}
+            onClick={() => {
+              setToolsMenu(false);
+              setFocusMode(true);
+            }}
+          >
+            <span>专注书写</span>
+          </Btn>
+        </section>
+      )}
 
       {options && (
         <section className="settings">
@@ -1747,7 +2336,7 @@ function App() {
       )}
 
       <div className="workspace">
-        {rail && (
+        {rail && !focusMode && (
           <aside>
             <div className="row">
               <strong>页面 · {doc.pages.length}</strong>
@@ -1870,7 +2459,12 @@ function App() {
         <div
           className="stage"
           ref={area}
-          onPointerDown={() => O(false)}
+          onPointerDown={() => {
+            O(false);
+            setShapeMenu(false);
+            setToolsMenu(false);
+            setCtxMenu(null);
+          }}
           onWheel={(e) => {
             if (e.ctrlKey || e.metaKey) {
               e.preventDefault();
@@ -1897,6 +2491,51 @@ function App() {
             onPointerUp={end}
             onPointerCancel={end}
             onLostPointerCapture={end}
+            onDoubleClick={(e) => {
+              const [x, y] = point(e);
+              const hit = hitTestItem(
+                x,
+                y,
+                (i) =>
+                  i.type === "text" ||
+                  !!i.customData?.excalimath_latex ||
+                  i.customData?.excalimath_type === "graph" ||
+                  !!i.customData?.geogebra,
+              );
+              if (!hit) return;
+              if (hit.type === "text" && !hit.locked) {
+                setTextEditor({
+                  x: hit.x,
+                  y: hit.y,
+                  value: hit.text || "",
+                  target: hit,
+                  fontSize: hit.fontSize || 20,
+                  color: hit.strokeColor || prefs.pen,
+                });
+              } else if (hit.customData?.excalimath_type === "graph" && !hit.locked) {
+                try {
+                  setGraphModal({
+                    config: JSON.parse(hit.customData.excalimath_graph_config),
+                    target: hit,
+                  });
+                } catch {}
+              } else if (hit.customData?.excalimath_latex && !hit.locked) {
+                edit(hit);
+              } else if (hit.customData?.geogebra && geoOrigin) {
+                setGeoSession({ item: hit });
+              }
+            }}
+            onContextMenu={(e) => {
+              const [x, y] = point(e);
+              const hit = hitTestItem(x, y, (i) => !!i.customData?.excalimath_latex);
+              if (!hit) return;
+              e.preventDefault();
+              setCtxMenu({
+                x: Math.min(innerWidth - 190, e.clientX),
+                y: Math.min(innerHeight - 130, e.clientY),
+                item: hit,
+              });
+            }}
           >
             <Page page={page} key={page.id} scale={scale} bgNonce={bgNonce}>
               {bounds && (
@@ -1913,7 +2552,7 @@ function App() {
               )}
               {sel.length === 1 &&
                 !sel[0].locked &&
-                sel[0].type === "image" &&
+                (sel[0].type === "image" || isShape(sel[0])) &&
                 bounds &&
                 [
                   [bounds.x - 4, bounds.y - 4],
@@ -2033,6 +2672,64 @@ function App() {
                 ))}
               </>
             )}
+            {textEditor && (
+              <div
+                className="a4-text-editor"
+                style={{
+                  left: (textEditor.x / pw) * 100 + "%",
+                  top: (textEditor.y / ph) * 100 + "%",
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <textarea
+                  autoFocus
+                  aria-label="输入文字内容"
+                  rows={3}
+                  placeholder="输入文字（Ctrl+Enter 确定）"
+                  value={textEditor.value}
+                  onChange={(e) =>
+                    setTextEditor((t) => ({ ...t, value: e.target.value }))
+                  }
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      commitTextEditor();
+                    } else if (e.key === "Escape") {
+                      setTextEditor(null);
+                    }
+                  }}
+                />
+                <div className="a4-te-bar">
+                  <select
+                    aria-label="字号"
+                    value={textEditor.fontSize}
+                    onChange={(e) =>
+                      setTextEditor((t) => ({
+                        ...t,
+                        fontSize: Number(e.target.value),
+                      }))
+                    }
+                  >
+                    {[14, 18, 20, 26, 34, 46].map((sz) => (
+                      <option key={sz} value={sz}>
+                        {sz}px
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={commitTextEditor}
+                  >
+                    确定
+                  </button>
+                  <button type="button" onClick={() => setTextEditor(null)}>
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
             {missingBanner && (
               <div
                 className="missing-pdf-bar"
@@ -2070,6 +2767,180 @@ function App() {
         </div>
       </div>
 
+      {shapeSel && !focusMode && (
+        <div className="a4-shape-bar" onPointerDown={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={() => {
+              const nextColor =
+                colors[(colors.indexOf(shapeSel.strokeColor) + 1) % colors.length];
+              change(
+                {
+                  items: page.items.map((el) =>
+                    el.id === shapeSel.id ? modify(el, { strokeColor: nextColor }) : el,
+                  ),
+                },
+                [shapeSel.id],
+              );
+            }}
+          >
+            换色
+          </button>
+          {shapeSel.type === "text" ? (
+            <button
+              type="button"
+              onClick={() =>
+                setTextEditor({
+                  x: shapeSel.x,
+                  y: shapeSel.y,
+                  value: shapeSel.text || "",
+                  target: shapeSel,
+                  fontSize: shapeSel.fontSize || 20,
+                  color: shapeSel.strokeColor || prefs.pen,
+                })
+              }
+            >
+              编辑文字
+            </button>
+          ) : (
+            <>
+              {["rectangle", "ellipse", "diamond"].includes(shapeSel.type) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    change(
+                      {
+                        items: page.items.map((el) =>
+                          el.id === shapeSel.id
+                            ? modify(el, {
+                                backgroundColor:
+                                  el.backgroundColor &&
+                                  el.backgroundColor !== "transparent"
+                                    ? "transparent"
+                                    : (el.strokeColor || "#2065ce") + "22",
+                              })
+                            : el,
+                        ),
+                      },
+                      [shapeSel.id],
+                    )
+                  }
+                >
+                  {shapeSel.backgroundColor &&
+                  shapeSel.backgroundColor !== "transparent"
+                    ? "去填充"
+                    : "淡填充"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  change(
+                    {
+                      items: page.items.map((el) =>
+                        el.id === shapeSel.id
+                          ? modify(el, {
+                              strokeStyle:
+                                el.strokeStyle === "dashed" ? "solid" : "dashed",
+                            })
+                          : el,
+                      ),
+                    },
+                    [shapeSel.id],
+                  )
+                }
+              >
+                {shapeSel.strokeStyle === "dashed" ? "实线" : "虚线"}
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              const cloned = clonePageItems([shapeSel], page.id, 16, 16, pw, ph);
+              change({ items: [...page.items, ...cloned] }, cloned.map((el) => el.id));
+            }}
+          >
+            复制
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              change(
+                {
+                  items: page.items.map((el) =>
+                    el.id === shapeSel.id ? modify(el, { locked: true }) : el,
+                  ),
+                },
+                [],
+              )
+            }
+          >
+            锁定
+          </button>
+        </div>
+      )}
+
+      {ctxMenu && (
+        <div
+          className="a4-ctx-menu"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const target = ctxMenu.item;
+              setCtxMenu(null);
+              edit(target);
+            }}
+          >
+            编辑公式
+          </button>
+          {calcReady && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const latex = ctxMenu.item.customData.excalimath_latex;
+                  setCtxMenu(null);
+                  openCalc({
+                    expr: latex,
+                    op: /=|<|>/.test(latex) ? "solve" : "simplify",
+                  });
+                }}
+              >
+                SymPy 计算
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const latex = ctxMenu.item.customData.excalimath_latex;
+                  setCtxMenu(null);
+                  openCalc({ expr: latex, op: "verify" });
+                }}
+              >
+                等价验证
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {focusMode && (
+        <div className="a4-focus-pill">
+          <Btn name="钢笔" icon={PenLine} on={tool === "pen"} onClick={() => select("pen")} />
+          <Btn name="荧光笔" icon={Highlighter} on={tool === "marker"} onClick={() => select("marker")} />
+          <Btn name="局部擦" icon={Eraser} on={tool === "pixel"} onClick={() => select("pixel")} />
+          <Btn name="撤销" icon={Undo2} disabled={!history.current.undo.length} onClick={() => undo()} />
+          <Btn name="重做" icon={Redo2} disabled={!history.current.redo.length} onClick={() => undo(true)} />
+          <Btn name="退出专注" icon={Minimize2} onClick={() => setFocusMode(false)}>
+            <span>退出专注</span>
+          </Btn>
+        </div>
+      )}
+
+      {!focusMode && (
       <footer>
         <span className="save">A4　{status}</span>
         <div className="group">
@@ -2183,6 +3054,21 @@ function App() {
             >
               编辑公式
             </Btn>
+          ) : graphSel ? (
+            <Btn
+              name="编辑函数"
+              icon={ChartSpline}
+              onClick={() => {
+                try {
+                  setGraphModal({
+                    config: JSON.parse(graphSel.customData.excalimath_graph_config),
+                    target: graphSel,
+                  });
+                } catch {}
+              }}
+            >
+              编辑函数
+            </Btn>
           ) : (
             <Btn
               name={sel.length ? "转公式" : "手写识别"}
@@ -2197,6 +3083,7 @@ function App() {
           {Math.round(pw / mm)} × {Math.round(ph / mm)} mm
         </span>
       </footer>
+      )}
 
       {mer && (
         <Mer
@@ -2215,6 +3102,7 @@ function App() {
           initial={formulaEdit.initial}
           editing={!!formulaEdit.target}
           renderFormula={formula}
+          onMer={() => A("pad")}
           onCalc={
             calcReady
               ? (tex) =>
@@ -2230,6 +3118,84 @@ function App() {
             setFormulaEdit(null);
           }}
         />
+      )}
+
+      {graphModal && (
+        <div
+          className="veil"
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Escape") setGraphModal(null);
+          }}
+        >
+          <section
+            className="a4-panel-modal a4-graph-modal"
+            role="dialog"
+            aria-label="函数绘图"
+            aria-modal="true"
+          >
+            <div className="row">
+              <h2>函数绘图</h2>
+              <Btn name="关闭" icon={X} onClick={() => setGraphModal(null)} />
+            </div>
+            <Suspense fallback={<p>正在加载函数绘图…</p>}>
+              <GraphPanel
+                visible
+                isDark={isDarkTheme}
+                editingConfig={graphModal.config}
+                onClose={() => setGraphModal(null)}
+                onInsert={(config, svg, w, h) => {
+                  putGraph(config, svg, w, h, graphModal.target);
+                  setGraphModal(null);
+                }}
+              />
+            </Suspense>
+          </section>
+        </div>
+      )}
+
+      {libModal && (
+        <div
+          className="veil"
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Escape") setLibModal("");
+          }}
+        >
+          <section
+            className="a4-panel-modal a4-lib-modal"
+            role="dialog"
+            aria-label={libModal === "实验" ? "数学实验" : "教学素材"}
+            aria-modal="true"
+          >
+            <div className="row">
+              <h2>{libModal === "实验" ? "数学实验室" : "教学素材库"}</h2>
+              <Btn name="关闭" icon={X} onClick={() => setLibModal("")} />
+            </div>
+            <Suspense fallback={<p>正在加载教学素材…</p>}>
+              <LibraryPanel
+                key={libModal}
+                initialMode={libModal}
+                api={api}
+                visible
+                isDark={isDarkTheme}
+                onClose={() => setLibModal("")}
+                onInsert={(shape) => {
+                  putLegacyShape(shape);
+                  setLibModal("");
+                }}
+                onInsertItem={(item) => {
+                  putLibItem(item);
+                  setLibModal("");
+                }}
+                onInsertWidgetSvg={(svg, title) => {
+                  placeImageElement(svg, 320, 265, { excalimath_lab: title });
+                  setLibModal("");
+                }}
+              />
+            </Suspense>
+          </section>
+        </div>
       )}
 
       {calcOpen && calcReady && (

@@ -20,3 +20,5 @@
 .ml .tile .remove{font-size:11px;left:4px;right:auto}
 .ml [role=status]{padding:5px 12px;font-size:12px;color:var(--muted)}
 .ml .cards p{grid-column:1/-1;color:var(--muted);margin:20px auto}
+.ml-lab{display:flex;flex-direction:column;min-height:0;flex:1;overflow:auto}
+.ml-capture-widget{margin:0 12px 12px;background:#2065ce!important;color:#fff!important;border-color:#2065ce!important;font-weight:600}

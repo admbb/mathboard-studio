@@ -1,19 +1,53 @@
 import React, { useState, useEffect, useRef } from "react";
 import katex from "katex";
 import { normalize } from "../normalize.cjs";
+import {
+  getCategories,
+  filterExpressions,
+} from "../src/plugins/equation/expressionLibrary";
 
-const templates = [
-  ["分数", "\\dfrac{a}{b}"],
-  ["根号", "\\sqrt{x}"],
-  ["n次根", "\\sqrt[n]{x}"],
-  ["上下标", "x_{1}^{2}"],
-  ["积分", "\\int_{a}^{b} f(x)\\,dx"],
-  ["求和", "\\sum_{i=1}^{n} a_i"],
-  ["极限", "\\lim_{x \\to 0} \\dfrac{\\sin x}{x}"],
-  ["矩阵", "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}"],
-  ["分段", "\\begin{cases} x, & x \\ge 0 \\\\ -x, & x < 0 \\end{cases}"],
-  ["对齐", "\\begin{aligned} & 2x+1=5 \\\\ & x=2 \\end{aligned}"],
-];
+const chipGroups = {
+  常用: [
+    ["分数", "\\dfrac{◻}{◻}"],
+    ["根号", "\\sqrt{◻}"],
+    ["n次根", "\\sqrt[◻]{◻}"],
+    ["上标", "^{◻}"],
+    ["下标", "_{◻}"],
+    ["括号", "\\left( ◻ \\right)"],
+    ["分段", "\\begin{cases} ◻, & ◻ \\\\ ◻, & ◻ \\end{cases}"],
+    ["对齐", "\\begin{aligned} & ◻ = ◻ \\\\ & ◻ = ◻ \\end{cases}".replace("\\end{cases}", "\\end{aligned}")],
+  ],
+  微积分: [
+    ["积分", "\\int_{◻}^{◻} ◻ \\, dx"],
+    ["求和", "\\sum_{i=1}^{n} ◻"],
+    ["连乘", "\\prod_{i=1}^{n} ◻"],
+    ["极限", "\\lim_{x \\to ◻} ◻"],
+    ["导数", "\\dfrac{d}{dx}"],
+    ["偏导", "\\dfrac{\\partial}{\\partial x}"],
+    ["无穷", "\\infty"],
+  ],
+  希腊符号: [
+    ["α", "\\alpha "],
+    ["β", "\\beta "],
+    ["γ", "\\gamma "],
+    ["Δ", "\\Delta "],
+    ["θ", "\\theta "],
+    ["λ", "\\lambda "],
+    ["π", "\\pi "],
+    ["Σ", "\\Sigma "],
+    ["ω", "\\omega "],
+  ],
+  运算矩阵: [
+    ["±", "\\pm "],
+    ["×", "\\times "],
+    ["÷", "\\div "],
+    ["≤", "\\leq "],
+    ["≥", "\\geq "],
+    ["≠", "\\neq "],
+    ["≈", "\\approx "],
+    ["二阶矩阵", "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}"],
+  ],
+};
 
 function MathLiveInput({ value, onChange, onFail }) {
   const host = useRef(null);
@@ -54,10 +88,14 @@ export default function FormulaModal({
   onConfirm,
   onClose,
   onCalc,
+  onMer,
 }) {
   const [tex, setTex] = useState(initial);
-  const [visual, setVisual] = useState(false);
+  const [tab, setTab] = useState("source");
+  const [chipGroup, setChipGroup] = useState("常用");
   const [units, setUnits] = useState(true);
+  const [libCat, setLibCat] = useState("");
+  const [libQuery, setLibQuery] = useState("");
   const [err, setErr] = useState("");
   const inputRef = useRef(null);
 
@@ -75,18 +113,25 @@ export default function FormulaModal({
   }
 
   function insertSnippet(snip) {
+    const clean = snip.replaceAll("◻", "");
+    const placeholderIdx = snip.indexOf("◻");
     const el = inputRef.current;
-    if (!visual && el) {
+    if (tab === "source" && el) {
       const start = el.selectionStart ?? tex.length;
       const end = el.selectionEnd ?? tex.length;
-      const next = tex.slice(0, start) + snip + tex.slice(end);
+      const next = tex.slice(0, start) + clean + tex.slice(end);
       setTex(next);
+      setErr("");
       requestAnimationFrame(() => {
         el.focus();
-        el.setSelectionRange(start + snip.length, start + snip.length);
+        const cursor =
+          placeholderIdx >= 0 ? start + placeholderIdx : start + clean.length;
+        el.setSelectionRange(cursor, cursor);
       });
     } else {
-      setTex((v) => (v ? v + " " + snip : snip));
+      setTex((v) => (v ? v + " " + clean : clean));
+      setErr("");
+      setTab("source");
     }
   }
 
@@ -102,6 +147,8 @@ export default function FormulaModal({
       setErr(e.message || "公式排版失败");
     }
   }
+
+  const libItems = filterExpressions(libCat || undefined, libQuery.trim() || undefined);
 
   return (
     <div
@@ -122,17 +169,24 @@ export default function FormulaModal({
           <div className="a4-fm-tabs">
             <button
               type="button"
-              aria-pressed={!visual}
-              onClick={() => setVisual(false)}
+              aria-pressed={tab === "source"}
+              onClick={() => setTab("source")}
             >
               LaTeX 源码
             </button>
             <button
               type="button"
-              aria-pressed={visual}
-              onClick={() => setVisual(true)}
+              aria-pressed={tab === "visual"}
+              onClick={() => setTab("visual")}
             >
               可视化输入
+            </button>
+            <button
+              type="button"
+              aria-pressed={tab === "library"}
+              onClick={() => setTab("library")}
+            >
+              公式库
             </button>
             <button type="button" onClick={onClose}>
               关闭
@@ -140,80 +194,157 @@ export default function FormulaModal({
           </div>
         </div>
 
-        <div className="a4-fm-chips">
-          {templates.map(([label, snip]) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => insertSnippet(snip)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {visual ? (
-          <MathLiveInput
-            value={tex}
-            onChange={(v) => {
-              setTex(v);
-              setErr("");
-            }}
-            onFail={(m) => {
-              setVisual(false);
-              setErr(m);
-            }}
-          />
+        {tab === "library" ? (
+          <div className="a4-fm-lib">
+            <div className="a4-fm-lib-filter">
+              <input
+                type="search"
+                aria-label="搜索公式模板"
+                placeholder="搜索定理、公式或 LaTeX…"
+                value={libQuery}
+                onChange={(e) => setLibQuery(e.target.value)}
+              />
+              <select
+                aria-label="公式分类"
+                value={libCat}
+                onChange={(e) => setLibCat(e.target.value)}
+              >
+                <option value="">全部分类</option>
+                {getCategories().map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="a4-fm-lib-grid">
+              {libItems.map((entry) => {
+                let preview = "";
+                try {
+                  preview = katex.renderToString(entry.latex, {
+                    throwOnError: false,
+                    trust: false,
+                  });
+                } catch {}
+                return (
+                  <button
+                    key={entry.category + ":" + entry.label}
+                    type="button"
+                    className="a4-fm-lib-card"
+                    onClick={() => {
+                      setTex(entry.latex);
+                      setErr("");
+                      setTab("source");
+                    }}
+                  >
+                    <strong>{entry.label}</strong>
+                    <span dangerouslySetInnerHTML={{ __html: preview }} />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         ) : (
-          <textarea
-            ref={inputRef}
-            autoFocus
-            aria-label="公式 LaTeX"
-            rows={4}
-            placeholder="例如：\\dfrac{-b \\pm \\sqrt{b^2-4ac}}{2a}"
-            value={tex}
-            onChange={(e) => {
-              setTex(e.target.value);
-              setErr("");
-            }}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                e.preventDefault();
-                submit();
-              }
-            }}
-          />
-        )}
+          <>
+            <div className="a4-fm-chips">
+              {Object.keys(chipGroups).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  aria-pressed={chipGroup === g}
+                  onClick={() => setChipGroup(g)}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
+            <div className="a4-fm-chips">
+              {chipGroups[chipGroup].map(([label, snip]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => insertSnippet(snip)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
-        <div className="a4-fm-bar">
-          <label>
-            <input
-              type="checkbox"
-              checked={units}
-              onChange={(e) => setUnits(e.target.checked)}
-            />
-            规范单位
-          </label>
-          <button
-            type="button"
-            disabled={!tex.trim()}
-            onClick={() => setTex((v) => normalize(v, units))}
-          >
-            按教材规范排版
-          </button>
-          {onCalc && (
-            <button
-              type="button"
-              disabled={!valid}
-              onClick={() => {
-                onClose();
-                onCalc(tex);
-              }}
-            >
-              发送至 SymPy
-            </button>
-          )}
-        </div>
+            {tab === "visual" ? (
+              <MathLiveInput
+                value={tex}
+                onChange={(v) => {
+                  setTex(v);
+                  setErr("");
+                }}
+                onFail={(m) => {
+                  setTab("source");
+                  setErr(m);
+                }}
+              />
+            ) : (
+              <textarea
+                ref={inputRef}
+                autoFocus
+                aria-label="公式 LaTeX"
+                rows={4}
+                placeholder="例如：\\dfrac{-b \\pm \\sqrt{b^2-4ac}}{2a}"
+                value={tex}
+                onChange={(e) => {
+                  setTex(e.target.value);
+                  setErr("");
+                }}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    submit();
+                  }
+                }}
+              />
+            )}
+
+            <div className="a4-fm-bar">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={units}
+                  onChange={(e) => setUnits(e.target.checked)}
+                />
+                规范单位
+              </label>
+              <button
+                type="button"
+                disabled={!tex.trim()}
+                onClick={() => setTex((v) => normalize(v, units))}
+              >
+                按教材规范排版
+              </button>
+              {onMer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onMer();
+                  }}
+                >
+                  手写识别
+                </button>
+              )}
+              {onCalc && (
+                <button
+                  type="button"
+                  disabled={!valid}
+                  onClick={() => {
+                    onClose();
+                    onCalc(tex);
+                  }}
+                >
+                  发送至 SymPy
+                </button>
+              )}
+            </div>
+          </>
+        )}
 
         <div className="a4-fm-preview" aria-live="polite">
           {valid ? (
@@ -221,7 +352,7 @@ export default function FormulaModal({
           ) : tex.trim() ? (
             <small>LaTeX 命令或括号不完整</small>
           ) : (
-            <small>输入或点击上方结构模板查看实时公式预览</small>
+            <small>输入、选择模板或浏览公式库以实时预览</small>
           )}
         </div>
 
