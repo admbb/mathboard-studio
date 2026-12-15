@@ -12,8 +12,14 @@ export function detect(url: string) {
 }
 export async function storeFile(f: File) {
   const type = detect(f.name);
-  if (type === "web" || !f.size || f.size > 128 * 1024 * 1024)
-    throw Error("请选择支持的单文件 HTML、图片或音视频，最大 128 MB");
+  if (
+    type === "web" ||
+    !f.size ||
+    f.size > (type === "video" ? 1024 : 128) * 1024 * 1024
+  )
+    throw Error(
+      "请选择支持的单文件 HTML、图片或音视频，视频最大 1 GB，其他最大 128 MB",
+    );
   if (!f.type.startsWith(type === "html" ? "text/html" : type + "/"))
     throw Error("文件格式与扩展名不一致");
   let asset = uid();
@@ -41,7 +47,16 @@ function media(c: Context) {
     )
       el.currentTime = value;
   }
-  el.onerror = () => c.error("不能播放此资源，请检查链接、格式与访问权限");
+  if (el instanceof HTMLVideoElement && !c.source.startsWith("blob:")) {
+    el.crossOrigin = "anonymous";
+    el.onerror = () => {
+      if (el.crossOrigin) {
+        el.removeAttribute("crossorigin");
+        el.src = c.source;
+      } else c.error("无法播放，请核对地址与权限");
+    };
+  } else
+    el.onerror = () => c.error("不能播放此资源，请检查链接、格式与访问权限");
   if (el instanceof HTMLMediaElement) {
     el.controls = true;
     el.preload = "metadata";

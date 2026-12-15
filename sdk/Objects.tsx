@@ -1,3 +1,5 @@
+import Video from "./Video";
+import { stamp } from "./capture";
 import { backup, restore, exportLink } from "./portable";
 import { detect, storeFile } from "./media";
 import React, { useState, useEffect, useRef, useLayoutEffect } from "react";
@@ -22,7 +24,15 @@ import { modify, tx } from "../notebook/model";
 import "./plugins";
 import "./objects.css";
 
-function Annotation({ data, save, erase }) {
+function Annotation({
+  data,
+  save,
+  erase,
+  marker = false,
+  transparent = false,
+  operation = "",
+  onGesture = null,
+}) {
   const path = useRef(null),
     gesture = useRef(null);
   function move(e) {
@@ -44,12 +54,24 @@ function Annotation({ data, save, erase }) {
     }
     if (g.points.length >= 2000) return;
     g.points.push([x, y, e.pressure || 0.5]);
+    if (["lasso", "move"].includes(operation)) {
+      path.current.setAttribute(
+        "d",
+        "M" + g.points.map(([x, y]) => x + "," + y).join("L"),
+      );
+      return;
+    }
     g.d =
       "M" +
-      getStroke(g.points, {
-        size: 6,
-        simulatePressure: e.pointerType !== "pen",
-      })
+      getStroke(
+        operation === "line" ? [g.points[0], g.points.at(-1)] : g.points,
+        {
+          size: operation === "pixel" ? 24 : marker ? 32 : 6,
+          thinning: operation === "pixel" || operation === "line" ? 0 : 0.5,
+          last: !!operation,
+          simulatePressure: e.pointerType !== "pen",
+        },
+      )
         .map(([a, b]) => a.toFixed(1) + "," + b.toFixed(1))
         .join("L") +
       "Z";
@@ -63,6 +85,8 @@ function Annotation({ data, save, erase }) {
     for (const p of e.currentTarget.querySelectorAll("path"))
       p.style.visibility = "";
     if (e.type === "pointercancel") return;
+    if (onGesture && ["pixel", "lasso", "move"].includes(operation))
+      return onGesture(g.points);
     if (erase && g.removed.size)
       save(data.ink.filter((_, i) => !g.removed.has(i)));
     else if (g.d && data.ink.length < 2000 && g.d.length <= 80000)
@@ -73,7 +97,7 @@ function Annotation({ data, save, erase }) {
       className="mo-ink"
       viewBox="0 0 960 540"
       preserveAspectRatio="none"
-      fill="#c92a47"
+      fill={marker ? "#ffd40085" : "#c92a47"}
       onPointerDown={(e) => {
         if (gesture.current || e.button) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -88,12 +112,25 @@ function Annotation({ data, save, erase }) {
         <path
           key={i}
           data-index={i}
+          fill={transparent ? "transparent" : undefined}
           d={d}
           stroke="transparent"
           strokeWidth={18}
         />
       ))}
-      <path ref={path} />
+      <path
+        ref={path}
+        {...(["lasso", "move"].includes(operation)
+          ? {
+              fill: "none",
+              stroke: "#239cfe",
+              strokeWidth: 3,
+              strokeDasharray: "7 4",
+            }
+          : operation === "pixel"
+            ? { fill: "#b9cbe799" }
+            : {})}
+      />
     </svg>
   );
 }
@@ -191,8 +228,28 @@ export default function Objects({
   select,
   pages,
   transfer,
+  notebook,
 }: any) {
   const paper = !!surface;
+  const [clip, watch] = useState(null),
+    [shot, selectShot] = useState(null);
+  useEffect(() => {
+    watch(null);
+  }, [notebook?.book.id]);
+  function launch(source) {
+    reset();
+    notebook?.collapse();
+    if (
+      !source ||
+      typeof source.objectId !== "string" ||
+      !Number.isFinite(source.time) ||
+      typeof source.title !== "string" ||
+      typeof source.url !== "string"
+    )
+      return;
+    watch({ ...source });
+    api.updateScene({ appState: { selectedElementIds: {} } });
+  }
   const [fileReady, loaded] = useState(true);
   const [item, pick] = useState<any>(),
     [mode, M] = useState<Mode>("object"),
@@ -227,6 +284,7 @@ export default function Objects({
           ? (api.getSceneElementsMapIncludingDeleted?.().get(ids[0]) ??
             api.getSceneElements().find((e) => e.id === ids[0]))
           : null;
+      selectShot(selected?.customData?.videoFrame ? selected : null);
       const e =
         selected?.customData?.mathObject && !selected.isDeleted
           ? selected
@@ -442,6 +500,89 @@ export default function Objects({
       </button>
       {createPortal(
         <>
+          {clip && (
+            <Video
+              key={clip.objectId + (clip.asset || clip.url)}
+              host={{ ...notebook, api, select }}
+              clip={clip}
+              close={() => watch(null)}
+              Annotation={Annotation}
+            />
+          )}
+          {shot && !dialog && (
+            <div className="vc-return">
+              <button onClick={() => launch(shot.customData.videoFrame.clip)}>
+                回到视频 · {stamp(shot.customData.videoFrame.time)}
+              </button>
+              {paper && (
+                <>
+                  <button
+                    onClick={() =>
+                      tx(
+                        api,
+                        new Map([
+                          [shot.id, modify(shot, { locked: !shot.locked })],
+                        ]),
+                        [],
+                        [shot],
+                      )
+                    }
+                  >
+                    {shot.locked ? "解锁" : "锁定"}
+                  </button>
+                  {!shot.locked && (
+                    <>
+                      {[0.9, 1.1].map((k) => (
+                        <button
+                          key={k}
+                          onClick={() =>
+                            tx(
+                              api,
+                              new Map([
+                                [
+                                  shot.id,
+                                  modify(shot, {
+                                    width: shot.width * k,
+                                    height: shot.height * k,
+                                  }),
+                                ],
+                              ]),
+                              [],
+                              [shot],
+                            )
+                          }
+                        >
+                          {k > 1 ? "放大" : "缩小"}
+                        </button>
+                      ))}
+                      <button
+                        onClick={() =>
+                          tx(
+                            api,
+                            new Map([
+                              [
+                                shot.id,
+                                modify(shot, {
+                                  opacity:
+                                    shot.opacity <= 40
+                                      ? 100
+                                      : shot.opacity - 20,
+                                }),
+                              ],
+                            ]),
+                            [],
+                            [shot],
+                          )
+                        }
+                      >
+                        透明度 {shot.opacity}%
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          )}
           {d && !dialog && (
             <>
               <div
@@ -466,6 +607,24 @@ export default function Objects({
                 <button aria-pressed={!active} onClick={reset}>
                   对象
                 </button>
+                {d.type === "video" && (
+                  <button
+                    onClick={() => {
+                      const v = box.current?.querySelector("video");
+                      launch({
+                        objectId: item.id,
+                        type: "video",
+                        asset: d.asset,
+                        url: d.url,
+                        title: d.title,
+                        time: v?.currentTime ?? (Number(d.state) || 0),
+                        resume: !v,
+                      });
+                    }}
+                  >
+                    视频笔记
+                  </button>
+                )}
                 {available ? (
                   <>
                     <button

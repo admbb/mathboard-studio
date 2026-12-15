@@ -394,7 +394,7 @@ function App() {
     if (["lasso", "rect"].includes(tool)) {
       const hit = page.items.findLast(
         (i) =>
-          i.customData?.mathObject &&
+          (i.customData?.mathObject || i.customData?.videoFrame) &&
           x >= i.x &&
           y >= i.y &&
           x <= i.x + i.width &&
@@ -609,6 +609,14 @@ function App() {
             surface={surface}
             select={select}
             pages={doc.pages}
+            notebook={{
+              book: doc,
+              page,
+              go,
+              commit,
+              sheet,
+              collapse: () => R(false),
+            }}
             transfer={(item, to) => {
               if (to === page.id) return;
               const moved = doc.pages

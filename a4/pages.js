@@ -138,7 +138,7 @@ export async function fromPdf(f) {
   );
 }
 export async function exportPdf(doc, progress) {
-  const { PDFDocument } = await import("pdf-lib"),
+  const { PDFDocument, PDFString } = await import("pdf-lib"),
     out = await PDFDocument.create();
   for (const [i, p] of doc.pages.entries()) {
     progress("正在生成 " + (i + 1) + " / " + doc.pages.length);
@@ -177,9 +177,49 @@ export async function exportPdf(doc, progress) {
     const png = await out.embedPng(
       await (await new Promise((r) => c.toBlob(r))).arrayBuffer(),
     );
-    out
-      .addPage([W * 0.75, H * 0.75])
-      .drawImage(png, { x: 0, y: 0, width: W * 0.75, height: H * 0.75 });
+    const outputPage = out.addPage([W * 0.75, H * 0.75]);
+    outputPage.drawImage(png, {
+      x: 0,
+      y: 0,
+      width: W * 0.75,
+      height: H * 0.75,
+    });
+    for (const e of p.items) {
+      const shot = e.customData?.videoFrame;
+      if (!shot?.linkPdf || !Number.isFinite(shot.time)) continue;
+      let link;
+      try {
+        link = new URL(shot.clip.url);
+      } catch {
+        continue;
+      }
+      if (
+        !["http:", "https:"].includes(link.protocol) ||
+        link.username ||
+        link.password
+      )
+        continue;
+      link.hash = "t=" + shot.time.toFixed(3);
+      const y = (H - e.y - e.height) * 0.75;
+      const annotation = out.context.obj({
+        Type: "Annot",
+        Subtype: "Link",
+        Rect: [
+          e.x * 0.75,
+          y,
+          (e.x + e.width) * 0.75,
+          y + Math.min(16, e.height * 0.75),
+        ],
+        Border: [0, 0, 0],
+        A: {
+          S: "URI",
+          URI: PDFString.of(
+            link.href.replaceAll("(", "%28").replaceAll(")", "%29"),
+          ),
+        },
+      });
+      outputPage.node.addAnnot(out.context.register(annotation));
+    }
     c.width = 1;
   }
   const url = URL.createObjectURL(

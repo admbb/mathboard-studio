@@ -1,0 +1,389 @@
+import { get, set, update, del } from "idb-keyval";
+import { uid, tx, modify } from "../notebook/model";
+import { createImageElement } from "../src/core/elementFactory";
+import { download } from "./portable";
+import { geometry, validate, Resource } from "./core";
+export type Clip = Resource & {
+  objectId: string;
+  time: number;
+  resume?: boolean;
+};
+export type Rect = { x: number; y: number; w: number; h: number };
+export type Frame = {
+  id: string;
+  clip: Clip;
+  resourceId: string;
+  time: number;
+  timebase: string;
+  width: number;
+  height: number;
+  crop: Rect;
+  created: number;
+  annotations: string[];
+  bookmark?: boolean;
+  manual?: boolean;
+};
+export const stamp = (t: number) => {
+  const ms = Math.round(t * 1000);
+  return (
+    [
+      Math.floor(ms / 3600000),
+      Math.floor(ms / 60000) % 60,
+      Math.floor(ms / 1000) % 60,
+    ]
+      .map((n) => String(n).padStart(2, "0"))
+      .join(":") +
+    "." +
+    String(ms % 1000).padStart(3, "0")
+  );
+};
+export const full = { x: 0, y: 0, w: 1, h: 1 };
+export const recordKey = (clip: Clip) =>
+  "capture:v1:" + clip.objectId + ":" + (clip.asset || clip.url);
+export const blobKey = (id: string) => "frame:v1:" + id;
+export const encode = (c: HTMLCanvasElement, type = "image/png") =>
+  new Promise<Blob>((ok, no) =>
+    c.toBlob(
+      (b) => (b ? ok(b) : no(Error("编码失败，请缩小区域"))),
+      type,
+      0.94,
+    ),
+  );
+export function dataURL(b: Blob) {
+  return new Promise<string>((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result));
+    r.onerror = () => no(Error("图片读取失败"));
+    r.readAsDataURL(b);
+  });
+}
+export async function drawBlob(b: Blob, fn: (img: HTMLImageElement) => any) {
+  const u = URL.createObjectURL(b),
+    im = new Image();
+  try {
+    im.src = u;
+    await im.decode();
+    return await fn(im);
+  } finally {
+    URL.revokeObjectURL(u);
+  }
+}
+export async function bitmap(id: string) {
+  const b = await get(blobKey(id));
+  if (!(b instanceof Blob)) throw Error("没有找到截图原件");
+  return b;
+}
+export async function capture(
+  video: HTMLVideoElement,
+  clip: Clip,
+  region: Rect,
+  lines: any[],
+  bookmark = false,
+  manual?: HTMLImageElement,
+  previous?: Frame,
+) {
+  if (!manual && !bookmark && (video.readyState < 2 || video.seeking))
+    throw Error("画面尚未就绪，请稍后重试");
+  const width = manual?.naturalWidth || video.videoWidth,
+    height = manual?.naturalHeight || video.videoHeight;
+  const x = Math.round(region.x * width),
+    y = Math.round(region.y * height);
+  const w = Math.min(width - x, Math.round(region.w * width)),
+    h = Math.min(height - y, Math.round(region.h * height));
+  const time = video.currentTime;
+  const rec: Frame = {
+    id: uid(),
+    clip: { ...clip, time, resume: false },
+    resourceId: clip.asset || clip.url,
+    time,
+    timebase: "HTMLMediaElement.currentTime / s",
+    width,
+    height,
+    crop: { x, y, w, h },
+    created: Date.now(),
+    annotations: lines.map((l) => l.id),
+    bookmark,
+    manual: !!manual,
+  };
+  if (!bookmark) {
+    if (w < 1 || h < 1 || w * h > 24000000)
+      throw Error("截图区域为空或超过 2400 万像素，请重新选择");
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    try {
+      const g = c.getContext("2d")!;
+      g.drawImage(manual || video, x, y, w, h, 0, 0, w, h);
+      g.translate(-x, -y);
+      g.scale(width / 960, height / 540);
+      for (const l of lines) {
+        g.fillStyle = l.color;
+        g.fill(new Path2D(l.d));
+      }
+      const b = await encode(c);
+      if (previous) {
+        const old = await bitmap(previous.id);
+        if (old.size === b.size) {
+          const [a, z] = await Promise.all([
+            old.arrayBuffer(),
+            b.arrayBuffer(),
+          ]);
+          const v = new Uint8Array(z);
+          if (new Uint8Array(a).every((x, i) => x === v[i])) return null;
+        }
+      }
+      await set(blobKey(rec.id), b);
+    } finally {
+      c.width = c.height = 0;
+    }
+  }
+  try {
+    await update(recordKey(clip), (v: Frame[] = []) =>
+      [...v, rec].sort((a, b) => a.time - b.time),
+    );
+  } catch (e) {
+    await del(blobKey(rec.id));
+    throw e;
+  }
+  return rec;
+}
+export async function downloadFrame(rec: Frame, jpeg = false) {
+  let b = await bitmap(rec.id);
+  if (jpeg)
+    b = await drawBlob(b, (im) => {
+      const c = document.createElement("canvas");
+      c.width = im.width;
+      c.height = im.height;
+      c.getContext("2d")!.drawImage(im, 0, 0);
+      return encode(c, "image/jpeg");
+    });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(b);
+  a.download =
+    "frame-" + stamp(rec.time).replaceAll(":", "-") + (jpeg ? ".jpg" : ".png");
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+export async function prepare(rec: Frame) {
+  const b = await bitmap(rec.id);
+  // Keep the original clean frame in history; add a separate caption band only to the notebook copy.
+  return drawBlob(b, async (im) => {
+    const c = document.createElement("canvas"),
+      h = Math.max(24, Math.ceil(im.width * 0.04));
+    c.width = im.width;
+    c.height = im.height + h;
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#f1f5fa";
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(im, 0, 0);
+    g.fillStyle = "#184271";
+    g.font = Math.floor(h * 0.62) + "px monospace";
+    g.fillText(stamp(rec.time), h * 0.4, im.height + h * 0.73, c.width - h);
+    const url = await dataURL(await encode(c));
+    return { rec, url, ratio: c.width / c.height };
+  });
+}
+export function insertFrames(
+  host: any,
+  rows: any[],
+  layout: string,
+  linkPdf = false,
+) {
+  const { api, book } = host;
+  if (api.getAppState().viewModeEnabled) throw Error("白板只读");
+  const pages: any[] = [],
+    added: any[] = [],
+    files: any[] = [];
+  const fresh = book && ["new", "pairs", "story"].includes(layout);
+  const per =
+    layout === "pairs" ? 2 : layout === "story" ? 4 : fresh ? 1 : rows.length;
+  const cols = layout === "pairs" || (!fresh && per > 1) ? 2 : 1;
+  const count = Math.ceil(per / cols);
+  const geo = book ? null : geometry(api);
+  const cw =
+    (book ? 720 : Math.min(780, (api.getAppState().width * 0.85) / geo.k)) /
+    cols;
+  const ch = book
+    ? layout === "current" && per === 1
+      ? 460
+      : 1030 / count
+    : Math.min(480, (api.getAppState().height * 0.75) / geo.k);
+  const bottom = book
+    ? Math.max(0, ...host.page.items.map((e) => e.y + e.height))
+    : 0;
+  const first = book ? Math.min(1100, ...host.page.items.map((e) => e.y)) : 0;
+  const space = book && bottom > 400 && first > 140 ? first - 50 : 0;
+  const start = space ? 30 : bottom > 940 ? 35 : Math.max(36, bottom + 18);
+  const selected = api
+    .getSceneElements()
+    .filter((e) => api.getAppState().selectedElementIds[e.id]);
+  const replace = layout === "replace" ? selected[0] : null;
+  if (
+    layout === "replace" &&
+    (rows.length !== 1 ||
+      selected.length !== 1 ||
+      replace.locked ||
+      replace.type !== "image" ||
+      replace.customData?.mathObject ||
+      replace.customData?.nbPage)
+  )
+    throw Error("请选中一张未锁定的普通图片，并选择一张截图");
+  const area =
+    layout === "area" && selected.length
+      ? {
+          x: Math.min(...selected.map((e) => e.x)),
+          y: Math.min(...selected.map((e) => e.y)),
+          r: Math.max(...selected.map((e) => e.x + e.width)),
+          b: Math.max(...selected.map((e) => e.y + e.height)),
+        }
+      : null;
+  if (layout === "area" && (!area || rows.length !== 1))
+    throw Error("请先在笔记中选定对象作为区域，并选择一张截图");
+  for (const [i, { rec, url, ratio }] of rows.entries()) {
+    const n = i % per;
+    if (fresh && !n) pages.push(host.sheet(host.page.paper));
+    const p = fresh ? pages.at(-1) : host.page;
+    const newW = replace?.width ?? (area ? area.r - area.x : cw - 12),
+      newH =
+        replace?.height ??
+        (area
+          ? area.b - area.y
+          : book && layout === "current" && per === 1
+            ? Math.min(ch - 14, space || 1090 - start)
+            : ch - 14);
+    const width = Math.min(
+        newW,
+        newH * ratio,
+        layout === "left" ? 350 : Infinity,
+      ),
+      height = width / ratio;
+    if (width < 1 || height < 1) throw Error("选区或显示区域过小");
+    const x =
+      replace || area
+        ? (replace || area).x + (newW - width) / 2
+        : (book ? 37 : geo.cx - 360 * ((cw * cols) / 720)) +
+          (n % cols) * cw +
+          (layout === "left" ? 0 : (cw - width) / 2);
+    const y =
+      replace || area
+        ? (replace || area).y + (newH - height) / 2
+        : (book
+            ? layout === "current" && per === 1
+              ? start
+              : 44
+            : geo.cy - ch / 2) +
+          Math.floor(n / cols) * ch +
+          (layout === "background" ? (ch - height) / 2 : 0);
+    const { element, fileEntry } = createImageElement({
+      svg: "",
+      metadata: {} as any,
+      x,
+      y,
+      width,
+      height,
+    });
+    const shot = {
+      ...rec,
+      linkPdf: linkPdf && !!rec.clip.url,
+      imageId: fileEntry.id,
+      notebookId: book?.id || api.getAppState().name || null,
+      pageId: p?.id || null,
+    };
+    const e = {
+      ...element,
+      customData: { videoFrame: shot },
+      locked: layout === "background",
+      ...(book ? { url } : {}),
+    };
+    files.push({ ...fileEntry, mimeType: "image/png", dataURL: url });
+    added.push(
+      replace
+        ? modify(replace, {
+            x,
+            y,
+            width,
+            height,
+            fileId: e.fileId,
+            customData: e.customData,
+            crop: null,
+            ...(book ? { url } : {}),
+          })
+        : e,
+    );
+    if (fresh) p.items.push(e);
+  }
+  if (book) {
+    const next = book.pages.slice();
+    if (fresh) next.splice(next.indexOf(host.page) + 1, 0, ...pages);
+    else
+      next[next.indexOf(host.page)] = {
+        ...host.page,
+        items: replace
+          ? host.page.items.map((e) => (e.id === replace.id ? added[0] : e))
+          : layout === "background"
+            ? [...added, ...host.page.items]
+            : [...host.page.items, ...added],
+      };
+    host.select("pen");
+    host.commit({ ...book, pages: next, active: pages[0]?.id || book.active });
+  } else {
+    api.addFiles(files);
+    api.setActiveTool({ type: "selection" });
+    if (replace) tx(api, new Map([[replace.id, added[0]]]), [], added);
+    else tx(api, new Map(), added, added, layout === "background");
+  }
+}
+
+export function mediaLink(clip: Clip, t: number) {
+  const url = new URL(validate(clip.url));
+  url.hash = "t=" + t.toFixed(3);
+  return url.href;
+}
+export async function exportTimeline(clip: Clip, list: Frame[]) {
+  const doc = document.implementation.createHTMLDocument(clip.title);
+  const head = doc.createElement("meta");
+  head.charset = "utf-8";
+  doc.head.prepend(head);
+  const style = doc.createElement("style");
+  style.textContent =
+    "body{max-width:960px;margin:auto;padding:20px;font:16px system-ui}video{width:100%;position:sticky;top:0;max-height:50vh;background:#111}button{display:block;padding:12px;margin:10px 0;background:#eef3fc;border:none;border-radius:10px;cursor:pointer}img{width:100%;display:block}";
+  doc.head.append(style);
+  const video = doc.createElement("video");
+  video.controls = true;
+  video.setAttribute("playsinline", "");
+  if (clip.url) video.src = validate(clip.url);
+  else {
+    const input = doc.createElement("input");
+    input.type = "file";
+    input.accept = "video/*";
+    doc.body.append("请选择原视频 ", input);
+  }
+  doc.body.append(video);
+  const selected = list.slice(0, 100);
+  if (selected.length < list.length)
+    throw Error("每次最多导出 100 项，请勾选后导出");
+  let size = 0;
+  for (const r of selected) {
+    const btn = doc.createElement("button");
+    btn.dataset.time = String(r.time);
+    btn.textContent = stamp(r.time);
+    doc.body.append(btn);
+    if (!r.bookmark) {
+      const b = await bitmap(r.id);
+      size += b.size;
+      if (size > 48000000) throw Error("请分批导出，每批截图小于 48 MB");
+      const img = doc.createElement("img");
+      img.src = await dataURL(b);
+      btn.append(img);
+    }
+  }
+  const script = doc.createElement("script");
+  script.textContent =
+    'const v=document.querySelector("video"),f=document.querySelector("input");let url;if(f)f.onchange=()=>{if(f.files.length){if(url)URL.revokeObjectURL(url);v.src=url=URL.createObjectURL(f.files[0])}};document.querySelectorAll("button").forEach(b=>b.onclick=()=>{if(!v.src){f.click();return} v.pause();v.currentTime=Number(b.dataset.time)})';
+  doc.body.append(script);
+  download(
+    "<!doctype html>" + doc.documentElement.outerHTML,
+    "text/html",
+    "Video-notes.html",
+  );
+}

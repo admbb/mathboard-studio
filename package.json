@@ -6,6 +6,7 @@
   "scripts": {
     "build": "node build.cjs && node a4/build.cjs",
     "start:a4": "node a4/server.cjs",
+    "test:video": "node studio/check/video.cjs && node studio/check/video-cors.cjs",
     "test:sdk": "node studio/check/sdk.cjs && node studio/check/sdk.cjs webkit && node studio/check/switch.cjs",
     "test:a4": "node studio/check/a4.cjs && node studio/check/a4.cjs webkit",
     "deploy": "node build.cjs --deploy && node studio/serve.cjs",

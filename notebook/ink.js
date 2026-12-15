@@ -73,7 +73,7 @@ function shape(e, outline) {
       );
   return [[bounds(e)]];
 }
-function capsule(a, b, r) {
+export function capsule(a, b, r) {
   const theta = Math.atan2(b[1] - a[1], b[0] - a[0]),
     arr = [];
   for (const [p, k] of [
