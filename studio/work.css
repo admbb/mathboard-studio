@@ -602,8 +602,9 @@ body.mb:has(.Modal, .dropdown-menu, .context-menu, .sidebar) .mb-start {
 body.mb[data-compact="true"] .mb-actions button:nth-child(2) {
   display: none;
 }
-body.mb[data-props="true"] #root .help-icon {
-  margin-right: calc(var(--rw) - var(--reserved));
+body.mb #root .encrypted-icon,
+body.mb #root .help-icon {
+  display: none !important;
 }
 body.mb #root .App-menu__left .range-wrapper .value-bubble {
   left: auto !important;

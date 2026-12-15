@@ -440,14 +440,7 @@ function Editor({ placement, plot, board, t, item, close }) {
           >
             {win ? "返回白板" : "独立窗口"}
           </button>
-          <button
-            className="grow"
-            disabled={busy}
-            onClick={() => {
-              if (!ready || confirm("关闭编辑器？尚未插入或下载的改动将丢失。"))
-                finish();
-            }}
-          >
+          <button className="grow" disabled={busy} onClick={finish}>
             关闭
           </button>
         </div>
