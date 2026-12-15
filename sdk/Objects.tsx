@@ -34,6 +34,7 @@ import {
   parseVideoInput,
   providerLabel,
   resolveVideoSource,
+  fetchVideoCoverDataUrl,
 } from "./video/providers";
 import { pauseAll } from "./video/playbackManager";
 import { validateVideoUrl } from "./video/security";
@@ -355,6 +356,7 @@ export default function Objects({
     [cachedCount, setCachedCount] = useState(0),
     [editing, J] = useState(false);
   const snap = useRef(null);
+  const coverRequests = useRef(new Set<string>());
   const box = useRef<HTMLDivElement>(null),
     bar = useRef<HTMLDivElement>(null);
   const d = dataOf(item);
@@ -530,6 +532,21 @@ export default function Objects({
     if (fields.ink || fields.cover) write(api, next, {}, e);
     else patch({ customData: { ...e.customData, mathObject: next } });
   }
+  useEffect(() => {
+    const url = d?.video?.thumbnailUrl;
+    if (!item || item.locked || d?.type !== "video" || d.hasCover || !url) return;
+    const requestKey = item.id + "|" + url;
+    if (coverRequests.current.has(requestKey)) return;
+    coverRequests.current.add(requestKey);
+    let cancelled = false;
+    fetchVideoCoverDataUrl(url).then((cover) => {
+      if (cancelled || !cover) return;
+      const latest = api.getSceneElements().find((e) => e.id === item.id);
+      const latestData = latest && dataOf(latest);
+      if (latestData && !latestData.hasCover && latestData.video?.thumbnailUrl === url) save({ cover });
+    });
+    return () => { cancelled = true; };
+  }, [api, item?.id, d?.type, d?.hasCover, d?.video?.thumbnailUrl]);
   function open(edit = false) {
     reset();
     E("");
@@ -570,6 +587,7 @@ export default function Objects({
         title: baseDraft.title.trim() || res.meta.title || "",
         bridge: false,
         video: res.meta,
+        cover: res.coverDataUrl || (res.meta.thumbnailUrl ? await fetchVideoCoverDataUrl(res.meta.thumbnailUrl) : undefined),
       };
       F(next);
       setResolveHint(
@@ -679,6 +697,8 @@ export default function Objects({
         api,
         {
           ...r,
+          cover: currentDraft.cover,
+          hasCover: !!(editing && d.hasCover && d.type === r.type && d.url === r.url && d.asset === r.asset),
           schemaVersion: 1,
           pluginVersion: plugins.get(r.type).version,
           ink: editing ? d.ink : [],
@@ -1199,6 +1219,7 @@ export default function Objects({
                       url: v,
                       asset: undefined,
                       video: undefined,
+                      cover: undefined,
                       type: detect(v),
                       bridge: false,
                     });
@@ -1221,6 +1242,7 @@ export default function Objects({
                   </div>
                 )}
                 {resolveHint && <small>{resolveHint}</small>}
+                {(draft.cover || draft.video?.thumbnailUrl) && <img alt="视频封面预览" src={draft.cover || draft.video?.thumbnailUrl} style={{ width: 120, maxHeight: 90, objectFit: "cover", borderRadius: 6 }} />}
                 <div className="mo-local">
                   <label>
                     本机文件

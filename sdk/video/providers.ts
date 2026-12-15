@@ -330,6 +330,7 @@ function buildFallbackMeta(parsed: ParsedVideoInput): VideoMeta {
   if (parsed.provider === "youtube" && parsed.videoId) {
     return {
       provider: "youtube",
+      thumbnailUrl: "https://i.ytimg.com/vi/" + parsed.videoId + "/hqdefault.jpg",
       videoId: parsed.videoId,
       title: parsed.hintTitle || "YouTube " + parsed.videoId,
       embedUrl:
@@ -473,4 +474,15 @@ export async function resolveVideoSource(raw: string): Promise<VideoResolveResul
 
   if (meta.embedUrl) validateEmbedUrl(meta.provider, meta.embedUrl);
   return { ok: true, meta };
+}
+
+export async function fetchVideoCoverDataUrl(thumbnailUrl: string): Promise<string | undefined> {
+  try {
+    const url = new URL(thumbnailUrl);
+    if (url.protocol !== "https:" || url.username || url.password) return undefined;
+    const response = await fetch("/api/video/cover?url=" + encodeURIComponent(url.href));
+    if (!response.ok) return undefined;
+    const result = await response.json();
+    return result.ok && typeof result.dataUrl === "string" && /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(result.dataUrl) ? result.dataUrl : undefined;
+  } catch { return undefined; }
 }

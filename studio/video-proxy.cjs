@@ -263,7 +263,77 @@ async function fetchJsonSafe(fetchImpl, url, signal) {
   return await r.json();
 }
 
-async function resolveVideoInput(input, fetchImpl = globalThis.fetch) {
+// Cover requests resolve and check addresses at connection time to prevent DNS rebinding.
+function isPublicCoverIp(address) {
+  const family = net.isIP(address);
+  if (!family) return false;
+  if (family === 6) {
+    const lower = address.toLowerCase();
+    if (lower.startsWith('::ffff:')) return false;
+    // Global unicast only; exclude documentation and special-purpose ranges.
+    if (!/^[23][0-9a-f]{0,3}:/.test(lower) || /^2001:(?:db8|0|10|2):/.test(lower) || lower.startsWith('2001::') || lower.startsWith('2002:')) return false;
+    return true;
+  }
+  const a = address.split('.').map(Number);
+  return !(a[0] === 0 || a[0] === 10 || a[0] === 127 || a[0] >= 224 ||
+    (a[0] === 100 && a[1] >= 64 && a[1] <= 127) ||
+    (a[0] === 169 && a[1] === 254) || (a[0] === 172 && a[1] >= 16 && a[1] <= 31) ||
+    (a[0] === 192 && (a[1] === 168 || a[1] === 0 || a[1] === 2 || (a[1] === 88 && a[2] === 99))) ||
+    (a[0] === 198 && (a[1] === 18 || a[1] === 19 || (a[1] === 51 && a[2] === 100))) ||
+    (a[0] === 203 && a[1] === 0 && a[2] === 113));
+}
+function validateCoverUrl(raw) {
+  const u = new URL(raw);
+  if (u.protocol !== 'https:' || u.username || u.password || u.port && u.port !== '443' ||
+      !u.hostname || u.hostname.toLowerCase() === 'localhost' || u.hostname.toLowerCase().endsWith('.localhost') ||
+      (net.isIP(u.hostname.replace(/^\[|\]$/g, '')) && !isPublicCoverIp(u.hostname.replace(/^\[|\]$/g, '')))) throw Error('封面地址不安全');
+  return u;
+}
+async function fetchCoverDataUrl(thumbnailUrl, fetchImpl = globalThis.fetch, signal) {
+  let timer; let response;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  try {
+    const url = validateCoverUrl(thumbnailUrl);
+    if (signal?.aborted) return undefined;
+    signal?.addEventListener('abort', abort, { once: true });
+    timer = setTimeout(abort, 4000);
+    const host = url.hostname.toLowerCase();
+    const headers = { 'User-Agent': BROWSER_UA };
+    if (/(^|\.)(hdslb\.com|bilibili\.com)$/.test(host)) headers.Referer = 'https://www.bilibili.com/';
+    if (/(^|\.)(douyinpic\.com|douyin\.com|bytedimg\.com)$/.test(host)) headers.Referer = 'https://www.douyin.com/';
+    if (fetchImpl === globalThis.fetch) {
+      // Native HTTPS permits a guarded DNS lookup tied to the actual connection.
+      response = await new Promise((resolve, reject) => {
+        const req = require('node:https').get(url, { headers, autoSelectFamily: false, signal: controller.signal, lookup(hostname, options, callback) {
+          require('node:dns').lookup(hostname, { all: true }, (err, addresses) => {
+            if (err || !addresses?.length || addresses.some(x => !isPublicCoverIp(x.address))) return callback(err || Error('封面地址不安全'));
+            const chosen = addresses[0]; callback(null, chosen.address, chosen.family);
+          });
+        } }, resolve);
+        req.on('error', reject);
+      });
+      if (response.statusCode !== 200) { response.destroy(); return undefined; }
+      const mime = String(response.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (!/^image\/(jpeg|jpg|png|webp)$/.test(mime)) { response.destroy(); return undefined; }
+      const chunks = []; let size = 0;
+      for await (const chunk of response) { size += chunk.length; if (size > 650 * 1024) { response.destroy(); return undefined; } chunks.push(chunk); }
+      return 'data:' + mime + ';base64,' + Buffer.concat(chunks).toString('base64');
+    }
+    response = await fetchImpl(url.href, { method: 'GET', redirect: 'manual', headers, signal: controller.signal });
+    if (!response.ok) return undefined;
+    const mime = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!/^image\/(jpeg|jpg|png|webp)$/.test(mime)) return undefined;
+    if (Number(response.headers.get('content-length') || 0) > 650 * 1024) return undefined;
+    const chunks = []; let size = 0;
+    if (response.body && Symbol.asyncIterator in response.body) {
+      for await (const chunk of response.body) { size += chunk.length; if (size > 650 * 1024) return undefined; chunks.push(Buffer.from(chunk)); }
+    } else { const bytes = Buffer.from(await response.arrayBuffer()); if (bytes.length > 650 * 1024) return undefined; chunks.push(bytes); }
+    return 'data:' + mime + ';base64,' + Buffer.concat(chunks).toString('base64');
+  } catch { return undefined; } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); response?.body?.cancel?.().catch?.(() => {}); }
+}
+
+async function resolveVideoInputInner(input, fetchImpl = globalThis.fetch) {
   const { rawUrl, hintTitle } = extractShareInput(input);
   let targetUrl = validateSafeUrl(rawUrl);
 
@@ -369,6 +439,8 @@ async function resolveVideoInput(input, fetchImpl = globalThis.fetch) {
       }
       const width = Number(j.data.video_width) || 720;
       const height = Number(j.data.video_height) || 1280;
+      let coverUrl;
+      try { const candidate = new URL(j.data.cover_url || j.data.video_cover || j.data.poster || j.data.thumbnail_url || ""); if (candidate.protocol === "https:" && !candidate.username && !candidate.password) coverUrl = candidate.href; } catch {}
       return {
         ok: true,
         meta: {
@@ -381,6 +453,7 @@ async function resolveVideoInput(input, fetchImpl = globalThis.fetch) {
           height,
           aspectRatio: width / Math.max(1, height),
           apiSource: "get_iframe_by_video",
+          ...(coverUrl ? { thumbnailUrl: coverUrl } : {}),
         },
       };
     }
@@ -454,7 +527,7 @@ async function resolveVideoInput(input, fetchImpl = globalThis.fetch) {
       let title = hintTitle || "YouTube " + yt.videoId;
       let width = yt.isShorts ? 9 : 16;
       let height = yt.isShorts ? 16 : 9;
-      let thumbnailUrl;
+      let thumbnailUrl = "https://i.ytimg.com/vi/" + yt.videoId + "/hqdefault.jpg";
       try {
         const oUrl =
           "https://www.youtube.com/oembed?url=" +
@@ -592,6 +665,15 @@ async function resolveVideoInput(input, fetchImpl = globalThis.fetch) {
   }
 }
 
+async function resolveVideoInput(input, fetchImpl = globalThis.fetch) {
+  const result = await resolveVideoInputInner(input, fetchImpl);
+  if (result.ok && result.meta?.thumbnailUrl) {
+    const coverDataUrl = await fetchCoverDataUrl(result.meta.thumbnailUrl, fetchImpl);
+    if (coverDataUrl) result.coverDataUrl = coverDataUrl;
+  }
+  return result;
+}
+
 function createVideoProxy(opts = {}) {
   const fetchImpl = opts.fetchImpl || globalThis.fetch;
   return async function videoProxy(req, res, lanAuthority) {
@@ -607,7 +689,8 @@ function createVideoProxy(opts = {}) {
 
     const reqPath = (req.url || "").split("?")[0];
     const health = reqPath === "/api/video/health" && req.method === "GET";
-    if (!health && (reqPath !== "/api/video/resolve" || req.method !== "POST")) {
+    const cover = reqPath === "/api/video/cover" && req.method === "GET";
+    if (!health && !cover && (reqPath !== "/api/video/resolve" || req.method !== "POST")) {
       return reply(405, { ok: false, error: "视频解析请求格式错误" });
     }
 
@@ -646,6 +729,14 @@ function createVideoProxy(opts = {}) {
           "hls",
         ],
       });
+    }
+
+    if (cover) {
+      let url;
+      try { url = validateCoverUrl(new URL(req.url, 'http://localhost').searchParams.get('url')); }
+      catch { return reply(400, { ok: false, error: '封面地址无效或不安全' }); }
+      const dataUrl = await fetchCoverDataUrl(url.href, fetchImpl);
+      return dataUrl ? reply(200, { ok: true, dataUrl }) : reply(502, { ok: false, error: '封面获取失败' });
     }
 
     const ctype = (req.headers["content-type"] || "")
@@ -691,3 +782,5 @@ module.exports.createVideoProxy = createVideoProxy;
 module.exports.resolveVideoInput = resolveVideoInput;
 module.exports.extractShareInput = extractShareInput;
 module.exports.ALLOWED_RESOLVE_HOSTS = ALLOWED_RESOLVE_HOSTS;
+
+module.exports.fetchCoverDataUrl = fetchCoverDataUrl;

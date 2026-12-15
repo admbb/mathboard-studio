@@ -100,3 +100,22 @@ if (!boot.includes("math-build/orca/bridge.cjs")) {
   );
   fs.writeFileSync(launcher, boot);
 }
+
+if (!server.includes("studio/sync-proxy.cjs")) {
+ const marker = "if(f==='room-health')";
+ if (!server.includes(marker)) throw Error("未找到白板服务路由");
+ server = server.replace(marker, "if(f.startsWith('api/sync/'))return require('./math-build/studio/sync-proxy.cjs')(req,res);\n " + marker);
+ fs.writeFileSync(room, server);
+}
+if (!source.includes("studio/sync-proxy.cjs")) {
+ const marker = "const type=types[";
+ if (!source.includes(marker)) throw Error("未找到本机路由");
+ source = source.replace(marker, "if(f.startsWith('api/sync/'))return require('./math-build/studio/sync-proxy.cjs')(req,res).catch(()=>res.destroy());\n " + marker);
+ fs.writeFileSync(main, source);
+}
+if (!boot.includes("math-build/services/sync-server/server.cjs")) {
+ const marker = "ensureService('http://127.0.0.1:5002/health'";
+ if (!boot.includes(marker)) throw Error("未找到白板启动器");
+ boot = boot.replace(marker, "ensureService('http://127.0.0.1:5006/health','math-build/services/sync-server/server.cjs','MathBoard Sync').catch(()=>{});\n" + marker);
+ fs.writeFileSync(launcher, boot);
+}

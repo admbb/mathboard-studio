@@ -795,20 +795,22 @@ export default function WorkspacePanel({
 
           {errMsg && (
             <div
-              className="orca-badge err"
+              className="orca-badge err orca-banner"
               role="alert"
-              style={{ margin: "8px 12px 0", borderRadius: 8, padding: "6px 10px" }}
+              style={{ margin: "8px 12px 0" }}
             >
-              {errMsg}
+              <span style={{ minWidth: 0, flex: 1 }}>{errMsg}</span>
+              <button type="button" className="orca-banner-close" aria-label="关闭提示" onClick={() => setErrMsg("")}>×</button>
             </div>
           )}
           {statusMsg && (
             <div
-              className="orca-badge ok"
+              className="orca-badge ok orca-banner"
               role="status"
-              style={{ margin: "6px 12px 0", borderRadius: 8, padding: "5px 10px" }}
+              style={{ margin: "6px 12px 0" }}
             >
-              {statusMsg}
+              <span style={{ minWidth: 0, flex: 1 }}>{statusMsg}</span>
+              <button type="button" className="orca-banner-close" aria-label="关闭提示" onClick={() => setStatusMsg("")}>×</button>
             </div>
           )}
 

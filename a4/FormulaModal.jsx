@@ -260,7 +260,7 @@ export default function FormulaModal({
               aria-pressed={tab === "library"}
               onClick={() => setTab("library")}
             >
-              公式库 & 收藏
+              公式库
             </button>
             <button type="button" onClick={onClose}>
               关闭

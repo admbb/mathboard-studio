@@ -1,0 +1,26 @@
+import React, { useState } from "react";
+import { getFlags, setFlags, V2FeatureFlags } from "../../core/flags";
+import { getSyncConfig, setSyncConfig, runSyncCycle, SyncConfig } from "../sync/engine";
+import { getV2Db } from "../../core/db";
+import { exportFavoritesJson, importFavoritesJson } from "../math/service";
+import "./settings.css";
+export interface SettingsPanelProps { mode: "a4" | "infinite"; onClose?: () => void; onOpenDataHub?: (tab: "history" | "conflicts" | "offline") => void; onOpenAi?: () => void; onOpenOrcaDockChange?: (dock: "left" | "split" | "right") => void; }
+function readPref<T>(key: string, defaults: T): T { try { return { ...defaults, ...JSON.parse(localStorage.getItem(key) || "{}") }; } catch { return defaults; } }
+export default function SettingsPanel(props: SettingsPanelProps) {
+ const [tab, setTab] = useState(0), [flags, updateFlags] = useState(getFlags), [sync, setSync] = useState(getSyncConfig), [message, setMessage] = useState("");
+ const [math, setMath] = useState(() => readPref("mbs.math.pref.v1", { renderMode: "display", normalizeUnits: true }));
+ const [orca, setOrca] = useState(() => readPref("mbs.orca.pref.v1", { defaultDock: "right", defaultContextScope: "selection" }));
+ const flag = (key: keyof V2FeatureFlags, label: string) => <label className="mb-setting-check"><input type="checkbox" checked={flags[key]} onChange={e => updateFlags(setFlags({ [key]: e.target.checked }))} />{label}</label>;
+ const saveMath = (patch: Partial<typeof math>) => { const v = { ...math, ...patch }; setMath(v); localStorage.setItem("mbs.math.pref.v1", JSON.stringify(v)); };
+ const saveOrca = (patch: Partial<typeof orca>) => { const v = { ...orca, ...patch }; setOrca(v); localStorage.setItem("mbs.orca.pref.v1", JSON.stringify(v)); };
+ const saveSync = (patch: Partial<SyncConfig>) => setSync(setSyncConfig(patch));
+ return <section className="mb-settings" aria-label="高级设置">{props.onClose && <button type="button" onClick={props.onClose}>关闭</button>}
+ <div role="tablist" aria-label="设置分类">{["数学公式", "Orca 与 AI", "存储与同步"].map((name, i) => <button type="button" role="tab" aria-selected={tab === i} key={name} onClick={() => setTab(i)}>{name}</button>)}</div>
+ {tab === 0 && <div role="tabpanel">{flag("mathliveV2", "启用 MathLive V2")}
+ <label>默认渲染模式<select value={math.renderMode} onChange={e => saveMath({ renderMode: e.target.value })}><option value="display">独立公式</option><option value="inline">行内公式</option></select></label>
+ <label className="mb-setting-check"><input type="checkbox" checked={math.normalizeUnits} onChange={e => saveMath({ normalizeUnits: e.target.checked })} />单位标准化</label><p>公式识别：local-ocr；计算：sympy-local</p>
+ <button type="button" onClick={() => { const url = URL.createObjectURL(new Blob([exportFavoritesJson()], { type: "application/json" })); const a = document.createElement("a"); a.href = url; a.download = "formula-favorites.json"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }}>导出收藏 JSON</button>
+ <button type="button" onClick={() => { const input = document.createElement("input"); input.type = "file"; input.accept = ".json,application/json"; input.onchange = async () => { try { if (input.files?.[0]) { const result = importFavoritesJson(await input.files[0].text()); setMessage(`已导入 ${result.imported} 项`); } } catch (e) { setMessage(String(e)); } }; input.click(); }}>导入收藏 JSON</button></div>}
+ {tab === 1 && <div role="tabpanel">{flag("orcaV2", "启用 Orca V2")}<label>默认停靠位置<select value={orca.defaultDock} onChange={e => { const dock = e.target.value as "left" | "split" | "right"; saveOrca({ defaultDock: dock }); props.onOpenOrcaDockChange?.(dock); }}><option value="right">右侧</option><option value="left">左侧</option><option value="split">分屏</option></select></label><label>默认上下文范围<select value={orca.defaultContextScope} onChange={e => saveOrca({ defaultContextScope: e.target.value })}><option value="selection">选区</option><option value="page">页面</option></select></label><button type="button" onClick={props.onOpenAi}>打开 Orca AI 工作台</button></div>}
+ {tab === 2 && <div role="tabpanel">{flag("offlineSyncV2", "启用离线同步 V2")}{flag("opfsAssets", "启用 OPFS 资源")}<label>Sync Server 地址<input value={sync.endpointUrl} onChange={e => saveSync({ endpointUrl: e.target.value })} /></label><label>设备名称<input value={sync.deviceName} onChange={e => saveSync({ deviceName: e.target.value })} /></label><label className="mb-setting-check"><input type="checkbox" checked={sync.enabled} onChange={e => saveSync({ enabled: e.target.checked })} />启用多设备同步</label><label className="mb-setting-check"><input type="checkbox" checked={sync.autoPush} onChange={e => saveSync({ autoPush: e.target.checked })} />自动推送增量变更</label><button type="button" onClick={async () => { if (!getSyncConfig().enabled) { setMessage("请先启用多设备同步"); return; } try { setMessage(JSON.stringify(await runSyncCycle(getV2Db()))); } catch (e) { setMessage(String(e)); } }}>立即同步检查</button>{([["history", "版本历史与回收站"], ["offline", "离线缓存与 .mathpack 备份"], ["conflicts", "同步冲突中心"]] as const).map(([id, title]) => <button key={id} type="button" onClick={() => props.onOpenDataHub?.(id)}>{title}</button>)}</div>}{message && <p role="status">{message}</p>}</section>;
+}

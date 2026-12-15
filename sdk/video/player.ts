@@ -75,6 +75,10 @@ function mountHtmlVideo(
   const el = document.createElement("video");
   el.controls = true;
   el.preload = "metadata";
+  try {
+    const poster = new URL(opts.data.video?.thumbnailUrl || "");
+    if (poster.protocol === "https:" && !poster.username && !poster.password) el.poster = poster.href;
+  } catch {}
   el.setAttribute("playsinline", "");
   if (!src.startsWith("blob:")) el.crossOrigin = "anonymous";
 

@@ -119,6 +119,7 @@ const WHITELIST_PATTERNS = [
   ["agent", "wait"],
   ["account", "list"],
   ["worktree", "list"],
+  ["worktree", "ps"],
   ["worktree", "current"],
   ["mcp", "list"],
   ["host", "list"],
@@ -241,6 +242,27 @@ function createOrcaCli(opts = {}) {
     if (env && env !== "local") args.push("--environment", env);
   }
 
+  async function resolveDefaultWorktree(environment) {
+    if (process.env.ORCA_DEFAULT_WORKTREE?.trim()) return assertSafeWorktreeSelector(process.env.ORCA_DEFAULT_WORKTREE);
+    for (const command of ["ps", "list"]) {
+      try {
+        const args = ["worktree", command, "--json"]; appendEnvFlag(args, environment);
+        let items = parseJsonOutput(await runWhitelisted(args))?.result?.worktrees;
+        if (!Array.isArray(items)) continue;
+        items = items.filter(w => !w.isArchived);
+        const bot = w => w.bot || w.botHome || String(w.worktreeId || w.id || "").startsWith("folder:");
+        if (items.some(w => !bot(w))) items = items.filter(w => !bot(w));
+        const norm = v => String(v || "").replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
+        const cwd = norm(process.cwd());
+        const score = w => { const p = norm(w.path); return p && (cwd === p || cwd.startsWith(p + "/")) ? 3 : w.isActive ? 2 : /excalidraw/i.test(String(w.repo || "") + " " + String(w.path || "")) ? 1 : 0; };
+        items.sort((a,b) => score(b)-score(a) || (Date.parse(b.lastActivityAt) || 0)-(Date.parse(a.lastActivityAt) || 0));
+        const id = items[0]?.worktreeId || items[0]?.id;
+        if (id) return assertSafeWorktreeSelector(String(id).startsWith("id:") ? id : "id:" + id);
+      } catch {}
+    }
+    return "";
+  }
+
   async function probeCapabilities() {
     const out = {
       available: false,
@@ -355,7 +377,8 @@ function createOrcaCli(opts = {}) {
 
   async function getAgentModels(agentId, { worktree, environment } = {}) {
     const args = ["agent", "models", "--agent", assertSafeAgentId(agentId)];
-    const wt = assertSafeWorktreeSelector(worktree);
+    let wt = assertSafeWorktreeSelector(worktree);
+    if (!wt) wt = await resolveDefaultWorktree(environment);
     if (wt) args.push("--worktree", wt);
     appendEnvFlag(args, environment);
     args.push("--json");
@@ -410,7 +433,8 @@ function createOrcaCli(opts = {}) {
   }) {
     const safeAgent = assertSafeAgentId(agent);
     const args = ["agent", "launch", "--agent", safeAgent];
-    const wt = assertSafeWorktreeSelector(worktree);
+    let wt = assertSafeWorktreeSelector(worktree);
+    if (!wt) wt = await resolveDefaultWorktree(environment);
     if (wt) args.push("--worktree", wt);
     const m = assertSafeModelId(model);
     if (m) {
@@ -430,8 +454,16 @@ function createOrcaCli(opts = {}) {
     }
     appendEnvFlag(args, environment);
     args.push("--json");
-    const { json } = await runJson(args, { timeoutMs: 35000 });
-    return json?.result || {};
+    let result;
+    try { result = await runJson(args, { timeoutMs: 35000 }); }
+    catch (error) {
+      if (worktree || !/No Orca workspace contains/i.test(String(error.message) + JSON.stringify(error.raw || {}))) throw error;
+      const retry = args.slice(); const index = retry.indexOf("--worktree");
+      if (index >= 0) retry.splice(index, 2);
+      retry.push("--worktree", "active");
+      try { result = await runJson(retry, { timeoutMs: 35000 }); } catch { throw error; }
+    }
+    return result.json?.result || {};
   }
 
   async function sendAgent(
@@ -535,6 +567,7 @@ function createOrcaCli(opts = {}) {
   return {
     bin,
     runWhitelisted,
+    resolveDefaultWorktree,
     probeCapabilities,
     getInstalledAgents,
     getAccountReadiness,

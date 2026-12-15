@@ -12,7 +12,9 @@
     "test:sdk": "node studio/check/sdk.cjs && node studio/check/sdk.cjs webkit && node studio/check/switch.cjs",
     "test:a4": "node studio/check/a4.cjs && node studio/check/a4.cjs webkit",
     "deploy": "node build.cjs --deploy && node studio/serve.cjs",
-    "test": "node norm-test.cjs && node build.cjs && node studio/check/fields.cjs && node studio/check/flows.cjs && node studio/check/touch.cjs && node studio/check/perf.cjs"
+    "test": "node norm-test.cjs && node build.cjs && node studio/check/fields.cjs && node studio/check/flows.cjs && node studio/check/touch.cjs && node studio/check/perf.cjs",
+    "start:sync": "node services/sync-server/server.cjs",
+    "test:v2": "node studio/check/v2-phase1.cjs && node studio/check/v2-phase2.cjs && node studio/check/v2-phase3.cjs && node studio/check/v2-phase4.cjs && node studio/check/v2-phase5.cjs"
   },
   "keywords": [],
   "author": "",

@@ -13,6 +13,7 @@ export type Resource = {
   bridge?: boolean;
   category?: string;
   video?: VideoMeta;
+  cover?: string;
 };
 export type ObjectData = Resource & {
   schemaVersion: 1;
@@ -136,8 +137,8 @@ export function card(d: ObjectData) {
   const hasCover =
     !!(
       d.cover &&
-      d.cover.length < 800000 &&
-      /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(d.cover)
+      d.cover.length <= 900000 &&
+      /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(d.cover)
     );
   const inkPaths = d.ink
     .map((path) => '<path fill="#c92a47" d="' + path + '"/>')
@@ -147,6 +148,17 @@ export function card(d: ObjectData) {
       inkPaths +
       "</svg>"
     : inkPaths;
+
+  if (hasCover) {
+    const title = escape(d.title.slice(0, portrait ? 14 : 24));
+    const platform = escape(label);
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + cw + '" height="' + ch + '" viewBox="0 0 ' + cw + ' ' + ch + '">' +
+      '<defs><linearGradient id="cover-shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f172a" stop-opacity="0"/><stop offset="1" stop-color="#0f172a" stop-opacity="0.85"/></linearGradient></defs>' +
+      '<image width="' + cw + '" height="' + ch + '" preserveAspectRatio="xMidYMid slice" href="' + d.cover + '"/>' +
+      '<rect x="0" y="' + Math.round(ch * 0.50) + '" width="' + cw + '" height="' + Math.round(ch * 0.50) + '" fill="url(#cover-shade)"/>' +
+      '<circle cx="' + cw/2 + '" cy="' + ch/2 + '" r="45" fill="rgba(15,23,42,0.55)"/><path d="M' + (cw/2-12) + ' ' + (ch/2-22) + 'v44l36 -22Z" fill="white"/>' +
+      '<g font-family="sans-serif" fill="white"><text x="40" y="' + (ch-120) + '" font-size="22">' + platform + '</text><text x="40" y="' + (ch-75) + '" font-size="32" font-weight="600">' + title + '</text><text x="40" y="' + (ch-30) + '" font-size="19">选中后点「交互」播放</text></g>' + inkLayer + '</svg>';
+  }
 
   if (portrait) {
     return (
@@ -180,13 +192,13 @@ export function card(d: ObjectData) {
 
 export function write(api: any, d: ObjectData, box: any, old?: any) {
   const { cover, ...metadata } = d;
-  let preview = cover;
+  let preview = cover && /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(cover) && cover.length <= 900000 ? cover : undefined;
   // Keep the bitmap solely in the native file entry. Reuse it when redrawing ink.
   if (!preview && (old || box.source) && metadata.hasCover) {
     const url = api.getFiles()[(old || box.source).fileId]?.dataURL;
     if (url?.startsWith("data:image/svg+xml;base64,"))
       preview = atob(url.split(",")[1]).match(
-        /href="(data:image\/jpeg;base64,[A-Za-z0-9+/]+=*)"/,
+        /href="(data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/]+=*)"/,
       )?.[1];
   }
   metadata.hasCover = !!preview;

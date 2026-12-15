@@ -49,6 +49,7 @@ export interface ParsedVideoInput {
 
 export interface VideoResolveResult {
   ok: boolean;
+  coverDataUrl?: string;
   meta?: VideoMeta;
   error?: string;
 }

@@ -1,3 +1,4 @@
+import SettingsPanel from "../features/settings/SettingsPanel";
 import { DragSnap, paintGuides } from "../layout/snap";
 import { prefs as layoutPrefs, blockId } from "../layout/engine";
 import Objects from "../sdk/Objects";
@@ -611,6 +612,7 @@ function App() {
     [pasteLatexPrompt, setPasteLatexPrompt] = useState(null),
     [excalidrawReport, setExcalidrawReport] = useState(null),
     [dataHubTab, setDataHubTab] = useState(null);
+  const [v2SettingsOpen, setV2SettingsOpen] = useState(false);
 
   // Shelf & Overview UI states
   const [shelfQuery, setShelfQuery] = useState(""),
@@ -3041,6 +3043,7 @@ function App() {
             </>
           )}
           <div className="settings-actions">
+            <button type="button" onClick={() => { O(false); setV2SettingsOpen(true); }}>高级设置（公式 / AI / 同步）</button>
             <button
               type="button"
               onClick={() => {
@@ -4792,6 +4795,8 @@ function App() {
           />
         </Suspense>
       )}
+
+      {v2SettingsOpen && <div className="mb-v2-hub-backdrop"><div className="mb-v2-hub-modal"><SettingsPanel mode="a4" onClose={() => setV2SettingsOpen(false)} onOpenDataHub={(t) => { setV2SettingsOpen(false); setDataHubTab(t); }} onOpenAi={() => { setV2SettingsOpen(false); setAiOpen(true); }} onOpenOrcaDockChange={setOrcaDock} /></div></div>}
 
       {busy && (
         <div className="veil">

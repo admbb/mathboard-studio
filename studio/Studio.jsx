@@ -1,3 +1,4 @@
+import SettingsPanel from "../features/settings/SettingsPanel";
 import Objects from "../sdk/Objects";
 import React, { useState, useEffect, useLayoutEffect } from "react";
 import {
@@ -1534,6 +1535,7 @@ export default function Studio({
                           setRail(true);
                         }}
                       />
+                      <SettingsPanel mode="infinite" onOpenDataHub={setHubTab} onOpenAi={() => setAiOpen(true)} onOpenOrcaDockChange={setOrcaDock} />
                     </>
                   )}
                 </div>

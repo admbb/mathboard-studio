@@ -97,6 +97,98 @@ export interface SyncCycleReport {
   error?: string;
 }
 
+// Store snapshots and operations before advancing the cursor. If a write fails,
+// the next pull can safely replay it; the operation record is written last.
+async function applyRemoteSnapshot(
+  db: V2Database,
+  documentId: string,
+  snapshot: any,
+  revision: number,
+  now: number,
+): Promise<void> {
+  const current = await db.get<any>("notebooks", documentId);
+  const rawPages = snapshot?.pages;
+  const pages: any[] = Array.isArray(rawPages)
+    ? rawPages
+    : rawPages && typeof rawPages === "object"
+      ? Object.values(rawPages)
+      : [];
+  const pageIds: string[] = Array.isArray(current?.pageIds) ? [...current.pageIds] : [];
+  for (const raw of pages) {
+    if (!raw || typeof raw.id !== "string" || !raw.id) continue;
+    const existing = await db.get<any>("pages", raw.id);
+    if (existing && existing.documentId !== documentId) {
+      throw new Error(`同步页面 ${raw.id} 属于其他笔记`);
+    }
+    const items = Array.isArray(raw.items) ? raw.items : Array.isArray(raw.elements) ? raw.elements : (existing?.items || existing?.elements || []);
+    await db.put("pages", {
+      order: pageIds.length,
+      paper: "空白",
+      ...existing,
+      ...raw,
+      id: raw.id,
+      documentId,
+      items,
+      elements: items,
+      revision: Math.max(Number(existing?.revision || 0), revision),
+      updatedAt: now,
+    });
+    if (!pageIds.includes(raw.id)) pageIds.push(raw.id);
+  }
+  const { pages: _pages, ...metadata } = snapshot || {};
+  await db.put("notebooks", {
+    title: "云端笔记",
+    mode: "a4",
+    createdAt: now,
+    deletedAt: null,
+    ...current,
+    ...metadata,
+    id: documentId,
+    schemaVersion: 2,
+    pageIds: [...new Set([...pageIds, ...(Array.isArray(metadata.pageIds) ? metadata.pageIds : [])])],
+    revision: Math.max(Number(current?.revision || 0), revision),
+    updatedAt: now,
+  });
+}
+
+async function applyRemoteOperation(db: V2Database, op: any): Promise<void> {
+  if (!op || typeof op.operationId !== "string" || !op.operationId || typeof op.documentId !== "string" || !op.documentId) {
+    throw new Error("同步操作缺少 operationId 或 documentId");
+  }
+  if (await db.get("operations", op.operationId)) return;
+  const now = Date.now();
+  const current = await db.get<any>("notebooks", op.documentId);
+  const revision = Math.max(Number(current?.revision || 0), Number(op.serverRevision || op.resultingRevision || (Number(op.baseRevision || 0) + 1)) || 1);
+  const payload = op.payload || {};
+  const snapshot = { ...(payload.doc || {}), ...(payload.notebook || {}) };
+  if (payload.title !== undefined) snapshot.title = payload.title;
+  if (payload.pages) snapshot.pages = payload.pages;
+  else if (payload.page) snapshot.pages = [payload.page];
+  await applyRemoteSnapshot(db, op.documentId, snapshot, revision, now);
+
+  const pageId = op.pageId;
+  const incoming = Array.isArray(payload.elements) ? payload.elements : payload.element ? [payload.element] : [];
+  if (typeof payload.latex === "string" && !incoming.length) {
+    const id = payload.elementId || payload.targetId || op.operationId;
+    incoming.push({ id, type: "formula", latex: payload.latex, customData: { excalimath_latex: payload.latex } });
+  }
+  if (pageId && incoming.length) {
+    const existing = await db.get<any>("pages", pageId);
+    if (existing && existing.documentId !== op.documentId) throw new Error(`同步页面 ${pageId} 属于其他笔记`);
+    const items = [...(existing?.items || existing?.elements || [])];
+    for (const element of incoming) {
+      if (!element || typeof element.id !== "string" || !element.id) throw new Error("同步元素缺少 id");
+      const index = items.findIndex((item: any) => item.id === element.id);
+      if (index < 0) items.push(element);
+      else items[index] = { ...items[index], ...element };
+    }
+    await db.put("pages", { order: 0, paper: "空白", ...existing, id: pageId, documentId: op.documentId, items, elements: items, revision: Math.max(Number(existing?.revision || 0), revision), updatedAt: now });
+    const notebook = await db.get<any>("notebooks", op.documentId);
+    if (!notebook.pageIds.includes(pageId)) await db.put("notebooks", { ...notebook, pageIds: [...notebook.pageIds, pageId] });
+  }
+  await db.put("operations", { ...op, schemaVersion: 2, appliedAt: now });
+}
+
 export async function runSyncCycle(
   db: V2Database,
   opts: {
@@ -229,14 +321,29 @@ export async function runSyncCycle(
       const pullData = await pullResp.json();
       latestSeq = Math.max(latestSeq, Number(pullData.serverSeq || 0));
       pulledOps = (pullData.operations || []).length;
+      const changedDocs = new Set<string>();
+      for (const remoteOp of pullData.operations || []) {
+        const alreadyApplied = remoteOp?.operationId && await db.get("operations", remoteOp.operationId);
+        await applyRemoteOperation(db, remoteOp);
+        if (!alreadyApplied) changedDocs.add(remoteOp.documentId);
+      }
+      const unsynced = await db.getAll<OutboxEntry>("outbox");
+      for (const remoteDoc of pullData.documents || []) {
+        if (!remoteDoc || typeof remoteDoc.id !== "string" || !remoteDoc.id) continue;
+        const existing = await db.get<any>("notebooks", remoteDoc.id);
+        // Never replace a local branch with a snapshot while it has unsent edits.
+        if (unsynced.some((entry) => entry.documentId === remoteDoc.id && entry.status !== "acknowledged")) continue;
+        if (existing && (!changedDocs.has(remoteDoc.id) || Number(existing.revision || 0) > Number(remoteDoc.revision || 0))) continue;
+        await applyRemoteSnapshot(db, remoteDoc.id, remoteDoc, Number(remoteDoc.revision || 1), Date.now());
+      }
+      for (const c of pullData.conflicts || []) {
+        await db.put("conflicts", c);
+      }
       await db.put("syncState", {
         key: "serverCursor",
         seq: latestSeq,
         updatedAt: Date.now(),
       });
-      for (const c of pullData.conflicts || []) {
-        await db.put("conflicts", c);
-      }
     }
 
     const remainingOutbox = (await db.getAll<OutboxEntry>("outbox")).filter(

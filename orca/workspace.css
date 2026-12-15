@@ -574,3 +574,9 @@ body.mb[data-night="true"] .orca-task-row,
 body.mb[data-night="true"] .orca-audit-item {
   border-color: #324055;
 }
+
+.orca-banner, [role="alert"].orca-badge, [role="status"].orca-badge { display:flex; align-items:flex-start; justify-content:space-between; gap:6px; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; line-height:1.45; max-width:calc(100% - 24px); min-width:0; max-height:160px; overflow-y:auto; border-radius:8px; padding:7px 10px; font-size:12px; font-weight:500; flex:none; }
+.orca-banner-close { background:transparent; border:0; color:inherit; cursor:pointer; white-space:nowrap; padding:0 2px; }
+:root[data-theme="dark"] .orca-badge.err, body.mb[data-night="true"] .orca-badge.err { background:#46202a; color:#ffadb9; }
+:root[data-theme="dark"] .orca-badge.warn, body.mb[data-night="true"] .orca-badge.warn { background:#443118; color:#ffd48a; }
+.orca-ws-body > *, .orca-card, .orca-msg, .orca-task-row, .orca-audit-item { min-width:0; max-width:100%; overflow-wrap:anywhere; word-break:break-word; }
