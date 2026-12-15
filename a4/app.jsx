@@ -54,7 +54,16 @@ import {
   FileImage,
   FlaskConical,
   Users,
+  Bot,
 } from "lucide-react";
+import WorkspacePanel from "../orca/WorkspacePanel";
+import {
+  geometryPrimitivesToElements,
+  blobToDataUrl,
+  measureImageUrl,
+} from "../orca/actions";
+import { plugins, validate, card as objectCard } from "../sdk/core";
+import { storeFile } from "../sdk/media";
 import {
   W,
   H,
@@ -74,6 +83,7 @@ import {
   relinkPdf,
   searchPdfText,
   exportPdf,
+  renderPageToPngDataUrl,
   exportPagePng,
   setWriting,
 } from "./pages";
@@ -618,7 +628,9 @@ function App() {
       pendingDirty: false,
     }),
     [collabInput, setCollabInput] = useState(""),
-    [collabCopied, setCollabCopied] = useState(false);
+    [collabCopied, setCollabCopied] = useState(false),
+    [aiOpen, setAiOpen] = useState(false),
+    [collabHostRoom, setCollabHostRoom] = useState("");
 
   const area = useRef(),
     surface = useRef(),
@@ -642,6 +654,323 @@ function App() {
     autoJoinedRef = useRef(false);
   collabStateRef.current = collabState;
   docRef.current = doc;
+
+  const a4Adapter = useMemo(
+    () => ({
+      mode: "a4",
+      isStudentIsolated() {
+        const qp = new URLSearchParams(location.search);
+        if (qp.get("role") === "student" || qp.get("guest") === "1") return true;
+        if (isReadOnlyCollab()) return true;
+        if (collabStateRef.current.active && collabHostRoom !== collabStateRef.current.roomId) {
+          return true;
+        }
+        return false;
+      },
+      getRoomMode() {
+        if (isReadOnlyCollab()) return "view-only";
+        if (collabStateRef.current.active) {
+          return collabHostRoom === collabStateRef.current.roomId ? "host" : "guest";
+        }
+        return "local";
+      },
+      getPageInfo() {
+        const curDoc = docRef.current;
+        const curPage = curDoc?.pages?.find((p) => p.id === curDoc.active);
+        const curIdx = curDoc?.pages?.indexOf(curPage) ?? 0;
+        const sz = pageSize(curPage);
+        return {
+          id: curPage?.id || "",
+          title: curDoc?.title || "A4 笔记",
+          paper: curPage?.paper || "空白",
+          pageNumber: curIdx + 1,
+          totalPages: curDoc?.pages?.length || 1,
+          width: Math.round(sz.w),
+          height: Math.round(sz.h),
+        };
+      },
+      getElements: () => {
+        const curDoc = docRef.current;
+        const curPage = curDoc?.pages?.find((p) => p.id === curDoc.active);
+        return curPage?.items || [];
+      },
+      getSelectedIds: () => apiRef.current.ids || [],
+      async captureScreenshot() {
+        const curDoc = docRef.current;
+        const curPage = curDoc?.pages?.find((p) => p.id === curDoc.active);
+        if (!curPage) return null;
+        return renderPageToPngDataUrl(curPage, 1080);
+      },
+      async applyOperations(ops, fetchArtifactBlob, uploadExportResult) {
+        const prevDoc = docRef.current;
+        if (!prevDoc) throw new Error("文档未就绪");
+        const prevPageIds = new Set(prevDoc.pages.map((p) => p.id));
+        const prevItemsByPage = new Map(
+          prevDoc.pages.map((p) => [
+            p.id,
+            new Map((p.items || []).map((it) => [it.id, it])),
+          ]),
+        );
+
+        let workingDoc = {
+          ...prevDoc,
+          pages: prevDoc.pages.map((p) => ({ ...p, items: [...(p.items || [])] })),
+        };
+        const selectedAdded = [];
+        const descParts = [];
+
+        const getActivePageIdx = () => {
+          const idx = workingDoc.pages.findIndex((p) => p.id === workingDoc.active);
+          return idx >= 0 ? idx : 0;
+        };
+
+        for (const op of ops || []) {
+          const args = op?.args || {};
+          if (op.tool === "insert_formula") {
+            const pIdx = getActivePageIdx();
+            const targetPage = workingDoc.pages[pIdx];
+            const sz = pageSize(targetPage);
+            const { svg, width: fw, height: fh } = formula(args.latex);
+            const k = Math.min(1, (sz.w - 48) / Math.max(1, fw), (sz.h - 48) / Math.max(1, fh));
+            const width = Math.max(16, fw * k);
+            const height = Math.max(16, fh * k);
+            const x = Number.isFinite(args.x)
+              ? Math.max(16, Math.min(sz.w - width, args.x))
+              : Math.max(24, (sz.w - width) / 2);
+            const y = Number.isFinite(args.y)
+              ? Math.max(16, Math.min(sz.h - height, args.y))
+              : Math.min(sz.h - height - 24, Math.max(48, ...targetPage.items.map((e) => e.y + e.height + 16)));
+            const { element, fileEntry } = createImageElement({
+              svg,
+              width,
+              height,
+              x,
+              y,
+              metadata: { excalimath_latex: args.latex, excalimath_type: "equation" },
+            });
+            const el = { ...element, url: fileEntry.dataURL };
+            targetPage.items.push(el);
+            selectedAdded.push(el.id);
+            descParts.push("公式");
+          } else if (op.tool === "draw_geometry") {
+            const pIdx = getActivePageIdx();
+            const targetPage = workingDoc.pages[pIdx];
+            const sz = pageSize(targetPage);
+            const startY = Math.min(
+              sz.h - 240,
+              Math.max(48, ...targetPage.items.map((e) => e.y + e.height + 16)),
+            );
+            const built = geometryPrimitivesToElements(
+              args.primitives || [],
+              64,
+              startY,
+            ).map((el) => ({
+              ...el,
+              x: Math.max(8, Math.min(sz.w - (el.width || 4) - 8, el.x)),
+              y: Math.max(8, Math.min(sz.h - (el.height || 4) - 8, el.y)),
+            }));
+            targetPage.items.push(...built);
+            selectedAdded.push(...built.map((e) => e.id));
+            descParts.push(args.title || "几何图");
+          } else if (op.tool === "create_page") {
+            const pIdx = getActivePageIdx();
+            const newPage = sheet(args.paper || "空白", {
+              format: args.format || workingDoc.pages[pIdx]?.format || "A4",
+              landscape: Boolean(args.landscape),
+              name: args.title || "AI 新增页",
+            });
+            if (args.title) {
+              newPage.items.push(
+                makeTextElement(42, 36, String(args.title), {
+                  fontSize: 22,
+                  strokeColor: "#192534",
+                }),
+              );
+            }
+            workingDoc.pages.splice(pIdx + 1, 0, newPage);
+            workingDoc.active = newPage.id;
+            descParts.push("新建页");
+          } else if (op.tool === "modify_object") {
+            const pIdx = getActivePageIdx();
+            const targetPage = workingDoc.pages[pIdx];
+            targetPage.items = targetPage.items.map((cur) => {
+              if (cur.id !== args.targetId) return cur;
+              const p = args.patch || {};
+              if (typeof p.latex === "string" && p.latex.trim()) {
+                const { svg, width: fw, height: fh } = formula(p.latex);
+                const { element, fileEntry } = createImageElement({
+                  svg,
+                  width: p.width ?? fw,
+                  height: p.height ?? fh,
+                  x: p.x ?? cur.x,
+                  y: p.y ?? cur.y,
+                  metadata: {
+                    ...cur.customData,
+                    excalimath_latex: p.latex,
+                    excalimath_type: "equation",
+                  },
+                });
+                selectedAdded.push(cur.id);
+                return modify(cur, {
+                  ...p,
+                  fileId: element.fileId,
+                  url: fileEntry.dataURL,
+                  width: element.width,
+                  height: element.height,
+                  customData: element.customData,
+                });
+              }
+              const patchObj = { ...p };
+              if (typeof patchObj.text === "string" && cur.type === "text") {
+                patchObj.originalText = patchObj.text;
+              }
+              selectedAdded.push(cur.id);
+              return modify(cur, patchObj);
+            });
+            descParts.push("修改对象");
+          } else if (op.tool === "insert_courseware") {
+            const pIdx = getActivePageIdx();
+            const targetPage = workingDoc.pages[pIdx];
+            const sz = pageSize(targetPage);
+            if (args.artifactId && args.kind === "pdf") {
+              const { blob } = await fetchArtifactBlob(args.artifactId);
+              const pdfFile = new File([blob], `${args.title || "import"}.pdf`, {
+                type: "application/pdf",
+              });
+              const imported = await fromPdf(pdfFile);
+              workingDoc.pages.splice(pIdx + 1, 0, ...imported.pages);
+              if (imported.pages[0]) workingDoc.active = imported.pages[0].id;
+            } else if (args.artifactId && ["png", "svg"].includes(args.kind)) {
+              const { blob } = await fetchArtifactBlob(args.artifactId);
+              if (args.kind === "svg") {
+                const svg = await blob.text();
+                const w = Number(args.width) || 340;
+                const h = Number(args.height) || 220;
+                const { element, fileEntry } = createImageElement({
+                  svg,
+                  width: w,
+                  height: h,
+                  x: (sz.w - w) / 2,
+                  y: Math.min(sz.h - h - 24, 120),
+                  metadata: { sourceName: args.title || "AI 矢量图" },
+                });
+                const el = { ...element, url: fileEntry.dataURL };
+                targetPage.items.push(el);
+                selectedAdded.push(el.id);
+              } else {
+                const dataUrl = await blobToDataUrl(blob);
+                const dims = await measureImageUrl(dataUrl);
+                const k = Math.min(1, (sz.w - 64) / dims.width, 480 / dims.height);
+                const w = Math.round(dims.width * k);
+                const h = Math.round(dims.height * k);
+                const { element } = createImageElement({
+                  svg: "",
+                  width: w,
+                  height: h,
+                  x: (sz.w - w) / 2,
+                  y: Math.min(sz.h - h - 24, 120),
+                  metadata: { sourceName: args.title || "AI 图片" },
+                });
+                const el = { ...element, url: dataUrl };
+                targetPage.items.push(el);
+                selectedAdded.push(el.id);
+              }
+            } else {
+              let resObj;
+              if (args.artifactId && ["html", "mp4"].includes(args.kind)) {
+                const { blob } = await fetchArtifactBlob(args.artifactId);
+                const file = new File(
+                  [blob],
+                  `${args.title || "courseware"}.${args.kind}`,
+                  { type: args.kind === "html" ? "text/html" : "video/mp4" },
+                );
+                resObj = await storeFile(file);
+              } else {
+                const cleanUrl = validate(String(args.url || ""));
+                resObj = {
+                  title: args.title || "教学课件",
+                  url: cleanUrl,
+                  type: args.kind === "video" ? "video" : "web",
+                };
+              }
+              const objData = {
+                ...resObj,
+                bridge: false,
+                schemaVersion: 1,
+                pluginVersion: plugins.get(resObj.type)?.version || 1,
+                ink: [],
+              };
+              const w = Math.min(sz.w - 48, Number(args.width) || 560);
+              const h = Number(args.height) || Math.round((w * 9) / 16);
+              const { element, fileEntry } = createImageElement({
+                svg: objectCard(objData),
+                width: w,
+                height: h,
+                x: (sz.w - w) / 2,
+                y: Math.min(sz.h - h - 24, 140),
+                metadata: { mathObject: objData },
+              });
+              const el = { ...element, url: fileEntry.dataURL };
+              targetPage.items.push(el);
+              selectedAdded.push(el.id);
+            }
+            descParts.push(args.title || "教学课件");
+          } else if (op.tool === "export_canvas") {
+            const fmt = args.format || "png";
+            const activePg = workingDoc.pages[getActivePageIdx()];
+            if (fmt === "json") {
+              await uploadExportResult({
+                format: "json",
+                filename: (workingDoc.title || "a4-note") + ".json",
+                text: JSON.stringify(workingDoc),
+                saveArtifact: args.saveArtifact !== false,
+              });
+            } else {
+              const dataUrl = await renderPageToPngDataUrl(activePg, 1400);
+              await uploadExportResult({
+                format: "png",
+                filename: (workingDoc.title || "a4-note") + ".png",
+                dataUrl,
+                saveArtifact: args.saveArtifact !== false,
+              });
+            }
+            descParts.push(`导出 (${fmt})`);
+          }
+        }
+
+        commit(workingDoc, selectedAdded);
+        T("rect");
+        const description = descParts.join("、") || "A4 画布修改";
+        return {
+          description,
+          restore() {
+            const cur = docRef.current;
+            if (!cur) return;
+            const revertedPages = cur.pages
+              .filter((p) => prevPageIds.has(p.id))
+              .map((p) => {
+                const origMap = prevItemsByPage.get(p.id);
+                if (!origMap) return p;
+                return {
+                  ...p,
+                  items: (p.items || [])
+                    .filter((it) => origMap.has(it.id))
+                    .map((it) => origMap.get(it.id)),
+                };
+              });
+            const fallbackActive = revertedPages.some((p) => p.id === prevDoc.active)
+              ? prevDoc.active
+              : revertedPages[0]?.id || cur.active;
+            commit(
+              { ...cur, pages: revertedPages, active: fallbackActive },
+              [],
+            );
+          },
+        };
+      },
+    }),
+    [collabHostRoom],
+  );
 
   const page = doc?.pages.find((p) => p.id === doc.active),
     idx = doc?.pages.indexOf(page),
@@ -861,6 +1190,7 @@ function App() {
     if (collabStateRef.current.active && next?.id !== docRef.current?.id) {
       collabRef.current?.leaveRoom();
       tombstonesRef.current = {};
+      setCollabHostRoom("");
     }
     if (innerWidth < 760) R(false);
     history.current = { undo: [], redo: [] };
@@ -2960,6 +3290,16 @@ function App() {
             )}
           </div>
         </div>
+        {aiOpen && !focusMode && (
+          <aside className="orca-a4-dock" aria-label="Orca AI 工作台">
+            <WorkspacePanel
+              open={aiOpen}
+              onClose={() => setAiOpen(false)}
+              adapter={a4Adapter}
+              isDark={isDarkTheme}
+            />
+          </aside>
+        )}
       </div>
 
       {shapeSel && !focusMode && (
@@ -3251,6 +3591,12 @@ function App() {
               {collabState.active ? `协作(${collabState.peers || 1})` : ""}
             </Btn>
           )}
+          <Btn
+            name="Orca AI"
+            icon={Bot}
+            on={aiOpen}
+            onClick={() => setAiOpen((v) => !v)}
+          />
           {sel.length === 1 && sel[0].customData?.excalimath_latex ? (
             <Btn
               name="编辑公式"
@@ -3936,7 +4282,10 @@ function App() {
                   <button
                     type="button"
                     className="primary"
-                    onClick={() => collabRef.current?.startRoom()}
+                    onClick={async () => {
+                      const id = await collabRef.current?.startRoom();
+                      if (id) setCollabHostRoom(id);
+                    }}
                   >
                     开始协作
                   </button>
@@ -3958,7 +4307,10 @@ function App() {
                     />
                     <button
                       type="button"
-                      onClick={() => collabRef.current?.joinRoom(collabInput)}
+                      onClick={async () => {
+                        setCollabHostRoom("");
+                        await collabRef.current?.joinRoom(collabInput);
+                      }}
                     >
                       加入协作
                     </button>
@@ -4059,6 +4411,7 @@ function App() {
                     type="button"
                     className="danger"
                     onClick={() => {
+                      setCollabHostRoom("");
                       collabRef.current?.leaveRoom();
                       M("");
                     }}

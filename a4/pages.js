@@ -680,6 +680,37 @@ async function renderPageItemsCanvas(g, items, imgLoad) {
   }
 }
 
+export async function renderPageToPngDataUrl(page, maxEdge = 1200) {
+  const { w: pw, h: ph } = pageSize(page);
+  const scale = Math.min(2, maxEdge / Math.max(pw, ph, 1));
+  const c = document.createElement("canvas");
+  c.width = Math.max(240, Math.round(pw * scale));
+  c.height = Math.max(240, Math.round(ph * scale));
+  const g = c.getContext("2d");
+  g.scale(scale, scale);
+  g.fillStyle = "#ffffff";
+  g.fillRect(0, 0, pw, ph);
+  const imgLoad = async (u) => {
+    const im = new Image();
+    im.src = u;
+    await im.decode();
+    return im;
+  };
+  const bg = await imgLoad(await background(page, Math.max(1, scale)));
+  const z = Math.min(pw / bg.width, ph / bg.height);
+  g.drawImage(
+    bg,
+    (pw - bg.width * z) / 2,
+    (ph - bg.height * z) / 2,
+    bg.width * z,
+    bg.height * z,
+  );
+  await renderPageItemsCanvas(g, page.items || [], imgLoad);
+  const dataUrl = c.toDataURL("image/png");
+  c.width = c.height = 0;
+  return dataUrl;
+}
+
 export async function exportPagePng(doc, page) {
   const { w: pw, h: ph } = pageSize(page);
   const c = document.createElement("canvas");

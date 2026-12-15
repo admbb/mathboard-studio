@@ -39,7 +39,21 @@ import {
   Keyboard,
   Search,
   Focus,
+  Bot,
 } from "lucide-react";
+import WorkspacePanel from "../orca/WorkspacePanel";
+import { createImageElement } from "../src/core/elementFactory";
+import { freePosition } from "./position";
+import { formula } from "../a4/formula";
+import {
+  geometryPrimitivesToElements,
+  blobToDataUrl,
+  measureImageUrl,
+} from "../orca/actions";
+import { makeShapeElement, makeTextElement } from "../a4/shapes";
+import { modify, uid } from "../notebook/model";
+import { plugins, validate, card as objectCard } from "../sdk/core";
+import { storeFile } from "../sdk/media";
 import { GeoTool } from "../src/geo/GeoTool";
 import "./tokens.css";
 import "./work.css";
@@ -194,7 +208,14 @@ export default function Studio({
     [order, setOrder] = usePref("pins", {}),
     [theme, setTheme] = usePref("theme", "system"),
     [lefty, setLefty] = usePref("lefty", false),
-    [rail, setRail] = usePref("rail", true);
+    [rail, setRail] = usePref("rail", true),
+    [aiOpen, setAiOpen] = useState(false),
+    [aiWidth, setAiWidth] = usePref("aiWidth", 380);
+  const initialRoomRef = React.useRef(
+    typeof location !== "undefined" && location.hash.startsWith("#room=")
+      ? location.hash
+      : "",
+  );
   const layout = layouts[mode] || {},
     panel = layout.panel === "review" ? "" : layout.panel || "";
   const update = (patch) =>
@@ -202,6 +223,21 @@ export default function Studio({
   const [size, setSize] = useState([innerWidth, innerHeight]),
     [focus, setFocus] = useState(false),
     [info, setInfo] = useState({});
+  useEffect(() => {
+    const markHost = () => {
+      if (
+        location.hash.startsWith("#room=") &&
+        location.hash !== initialRoomRef.current
+      ) {
+        try {
+          sessionStorage.setItem("mbs.room.host." + location.hash, "1");
+        } catch {}
+      }
+    };
+    markHost();
+    window.addEventListener("hashchange", markHost);
+    return () => window.removeEventListener("hashchange", markHost);
+  }, [info.peers]);
   const [width, height] = size,
     compact =
       width <= 1050 ||
@@ -295,8 +331,17 @@ export default function Studio({
     if (panel === "notes") N(true);
   }, [panel]);
   const show = panel && !focus && !geo;
+  const aiw =
+    aiOpen && !focus && !geo && !compact
+      ? clamp(aiWidth || 380, 310, Math.min(540, width - 520))
+      : 0;
   const nativeProps =
-    !!info.props && layout.props !== false && !compact && !focus && !geo;
+    !!info.props &&
+    layout.props !== false &&
+    !compact &&
+    !focus &&
+    !geo &&
+    !aiOpen;
   // Keep the native inspector above its 1200 px collapse breakpoint.
   const rw = nativeProps
     ? clamp(layout.right || 232, 216, Math.min(340, width * 0.25))
@@ -454,14 +499,15 @@ export default function Studio({
       rail: pad,
       lw,
       rw,
-      reserved: Math.max(0, Math.min(rw, width - pad - lw - 1200)),
+      aiw,
+      reserved: Math.max(0, Math.min(rw, width - pad - lw - aiw - 1200)),
       bh,
       top: focus || geo ? 0 : small ? 48 : 56,
       bottom: focus || geo ? 0 : compact ? 52 : 28,
     }))
       b.style.setProperty("--" + n, v + "px");
     requestAnimationFrame(() => api.refresh());
-  }, [width, pad, lw, rw, bh, compact, side, focus, geo, small, nativeProps]);
+  }, [width, pad, lw, rw, aiw, bh, compact, side, focus, geo, small, nativeProps]);
   const nav = (id) => {
     const [Icon, label] = panels[id];
     return (
@@ -485,6 +531,326 @@ export default function Studio({
   const name =
     info.name?.replace(/^无标题-\d{4}-\d\d-\d\d-\d{4}$/, "未命名白板") ||
     "未命名白板";
+  const infiniteAdapter = React.useMemo(
+    () => ({
+      mode: "infinite",
+      isStudentIsolated() {
+        const qp = new URLSearchParams(location.search);
+        if (qp.get("role") === "student" || qp.get("guest") === "1") return true;
+        const st = api?.getAppState?.() || {};
+        if (st.viewModeEnabled) return true;
+        if (location.hash.startsWith("#room=")) {
+          let isHost = false;
+          try {
+            isHost = sessionStorage.getItem("mbs.room.host." + location.hash) === "1";
+          } catch {}
+          if (!isHost && location.hash === initialRoomRef.current) return true;
+        }
+        return false;
+      },
+      getRoomMode() {
+        const st = api?.getAppState?.() || {};
+        if (st.viewModeEnabled) return "view-only";
+        if (location.hash.startsWith("#room=")) {
+          return this.isStudentIsolated() ? "guest" : "host";
+        }
+        return "local";
+      },
+      getPageInfo() {
+        const st = api?.getAppState?.() || {};
+        return {
+          id: "infinite-canvas",
+          title: st.name || "无限画布",
+          width: st.width,
+          height: st.height,
+        };
+      },
+      getElements: () => api.getSceneElements(),
+      getSelectedIds: () => {
+        const selMap = api.getAppState().selectedElementIds || {};
+        return Object.keys(selMap).filter((k) => selMap[k]);
+      },
+      async captureScreenshot() {
+        try {
+          const exporter = window.__mbNative?.canvas;
+          if (!exporter) return null;
+          const canvas = await exporter({
+            elements: api.getSceneElements(),
+            files: api.getFiles?.() || {},
+            appState: {
+              ...api.getAppState(),
+              exportBackground: true,
+            },
+          });
+          if (!canvas) return null;
+          return canvas.toDataURL("image/png");
+        } catch {
+          return null;
+        }
+      },
+      async applyOperations(ops, fetchArtifactBlob, uploadExportResult) {
+        const beforeElements = api
+          .getSceneElementsIncludingDeleted()
+          .map((el) => ({ ...el }));
+        const beforeIds = new Set(beforeElements.map((el) => el.id));
+        const beforeById = new Map(beforeElements.map((el) => [el.id, el]));
+
+        let nextElements = [...api.getSceneElementsIncludingDeleted()];
+        const addedFiles = [];
+        const selectedAdded = [];
+        const descParts = [];
+
+        const viewportCenter = () => {
+          const s = api.getAppState();
+          return {
+            x: (-s.scrollX * s.zoom.value + s.width / 2) / s.zoom.value,
+            y: (-s.scrollY * s.zoom.value + s.height / 2) / s.zoom.value,
+          };
+        };
+
+        for (const op of ops || []) {
+          const args = op?.args || {};
+          if (op.tool === "insert_formula") {
+            const { svg, width: fw, height: fh } = formula(args.latex);
+            const vc = viewportCenter();
+            const pos =
+              Number.isFinite(args.x) && Number.isFinite(args.y)
+                ? { x: args.x, y: args.y }
+                : freePosition(api, vc.x - fw / 2, vc.y - fh / 2, fw, fh);
+            const { element, fileEntry } = createImageElement({
+              svg,
+              width: fw,
+              height: fh,
+              x: pos.x,
+              y: pos.y,
+              metadata: {
+                excalimath_latex: args.latex,
+                excalimath_type: "equation",
+              },
+            });
+            addedFiles.push(fileEntry);
+            nextElements.push(element);
+            selectedAdded.push(element.id);
+            descParts.push("公式");
+          } else if (op.tool === "draw_geometry") {
+            const vc = viewportCenter();
+            const pos = freePosition(api, vc.x - 160, vc.y - 110, 320, 220);
+            const built = geometryPrimitivesToElements(
+              args.primitives || [],
+              pos.x,
+              pos.y,
+            );
+            nextElements.push(...built);
+            selectedAdded.push(...built.map((e) => e.id));
+            descParts.push(args.title || "几何图");
+          } else if (op.tool === "create_page") {
+            const vc = viewportCenter();
+            const pos = freePosition(api, vc.x - 280, vc.y - 360, 560, 720);
+            const frame = makeShapeElement(
+              "rectangle",
+              pos.x,
+              pos.y,
+              pos.x + 560,
+              pos.y + 720,
+              { strokeColor: "#94a3b8", backgroundColor: "#ffffff" },
+            );
+            const heading = makeTextElement(
+              pos.x + 24,
+              pos.y + 20,
+              String(args.title || "AI 新增板书页"),
+              { fontSize: 22, strokeColor: "#192534" },
+            );
+            const gId = uid();
+            frame.groupIds = [gId];
+            heading.groupIds = [gId];
+            nextElements.push(frame, heading);
+            selectedAdded.push(frame.id);
+            descParts.push("新建画板区域");
+          } else if (op.tool === "modify_object") {
+            const idx = nextElements.findIndex((e) => e.id === args.targetId);
+            if (idx >= 0) {
+              const cur = nextElements[idx];
+              const p = args.patch || {};
+              if (typeof p.latex === "string" && p.latex.trim()) {
+                const { svg, width: fw, height: fh } = formula(p.latex);
+                const { element, fileEntry } = createImageElement({
+                  svg,
+                  width: p.width ?? fw,
+                  height: p.height ?? fh,
+                  x: p.x ?? cur.x,
+                  y: p.y ?? cur.y,
+                  metadata: {
+                    ...cur.customData,
+                    excalimath_latex: p.latex,
+                    excalimath_type: "equation",
+                  },
+                });
+                addedFiles.push(fileEntry);
+                nextElements[idx] = modify(cur, {
+                  ...p,
+                  fileId: element.fileId,
+                  width: element.width,
+                  height: element.height,
+                  customData: element.customData,
+                });
+              } else {
+                const patchObj = { ...p };
+                if (typeof patchObj.text === "string" && cur.type === "text") {
+                  patchObj.originalText = patchObj.text;
+                }
+                nextElements[idx] = modify(cur, patchObj);
+              }
+              selectedAdded.push(cur.id);
+              descParts.push("修改对象");
+            }
+          } else if (op.tool === "insert_courseware") {
+            const vc = viewportCenter();
+            if (args.artifactId && ["png", "svg"].includes(args.kind)) {
+              const { blob } = await fetchArtifactBlob(args.artifactId);
+              if (args.kind === "svg") {
+                const svg = await blob.text();
+                const w = Number(args.width) || 360;
+                const h = Number(args.height) || 240;
+                const pos = freePosition(api, vc.x - w / 2, vc.y - h / 2, w, h);
+                const { element, fileEntry } = createImageElement({
+                  svg,
+                  width: w,
+                  height: h,
+                  x: pos.x,
+                  y: pos.y,
+                  metadata: { sourceName: args.title || "AI 矢量图" },
+                });
+                addedFiles.push(fileEntry);
+                nextElements.push(element);
+                selectedAdded.push(element.id);
+              } else {
+                const dataUrl = await blobToDataUrl(blob);
+                const dims = await measureImageUrl(dataUrl);
+                const k = Math.min(1, 520 / dims.width, 520 / dims.height);
+                const w = Math.round(dims.width * k);
+                const h = Math.round(dims.height * k);
+                const pos = freePosition(api, vc.x - w / 2, vc.y - h / 2, w, h);
+                const { element, fileEntry } = createImageElement({
+                  svg: "",
+                  width: w,
+                  height: h,
+                  x: pos.x,
+                  y: pos.y,
+                  metadata: { sourceName: args.title || "AI 图片" },
+                });
+                addedFiles.push({
+                  ...fileEntry,
+                  mimeType: "image/png",
+                  dataURL: dataUrl,
+                });
+                nextElements.push(element);
+                selectedAdded.push(element.id);
+              }
+            } else {
+              let resObj;
+              if (args.artifactId && ["html", "mp4"].includes(args.kind)) {
+                const { blob } = await fetchArtifactBlob(args.artifactId);
+                const file = new File(
+                  [blob],
+                  `${args.title || "courseware"}.${args.kind}`,
+                  { type: args.kind === "html" ? "text/html" : "video/mp4" },
+                );
+                resObj = await storeFile(file);
+              } else {
+                const cleanUrl = validate(String(args.url || ""));
+                resObj = {
+                  title: args.title || "教学课件",
+                  url: cleanUrl,
+                  type: args.kind === "video" ? "video" : "web",
+                };
+              }
+              const objData = {
+                ...resObj,
+                bridge: false,
+                schemaVersion: 1,
+                pluginVersion: plugins.get(resObj.type)?.version || 1,
+                ink: [],
+              };
+              const w = Number(args.width) || 560;
+              const h = Number(args.height) || 315;
+              const pos = freePosition(api, vc.x - w / 2, vc.y - h / 2, w, h);
+              const { element, fileEntry } = createImageElement({
+                svg: objectCard(objData),
+                width: w,
+                height: h,
+                x: pos.x,
+                y: pos.y,
+                metadata: { mathObject: objData },
+              });
+              addedFiles.push(fileEntry);
+              nextElements.push(element);
+              selectedAdded.push(element.id);
+            }
+            descParts.push(args.title || "教学课件");
+          } else if (op.tool === "export_canvas") {
+            const fmt = args.format || "png";
+            if (fmt === "json") {
+              await uploadExportResult({
+                format: "json",
+                filename: "canvas-export.json",
+                text: JSON.stringify({
+                  type: "excalidraw",
+                  version: 2,
+                  elements: nextElements.filter((e) => !e.isDeleted),
+                }),
+                saveArtifact: args.saveArtifact !== false,
+              });
+            } else {
+              const dataUrl = await this.captureScreenshot();
+              if (dataUrl) {
+                await uploadExportResult({
+                  format: "png",
+                  filename: "canvas-export.png",
+                  dataUrl,
+                  saveArtifact: args.saveArtifact !== false,
+                });
+              }
+            }
+            descParts.push(`导出 (${fmt})`);
+          }
+        }
+
+        if (addedFiles.length) api.addFiles(addedFiles);
+        api.updateScene({
+          elements: nextElements,
+          appState: selectedAdded.length
+            ? {
+                selectedElementIds: Object.fromEntries(
+                  selectedAdded.map((id) => [id, true]),
+                ),
+              }
+            : undefined,
+          captureUpdate: "IMMEDIATELY",
+        });
+
+        const description = descParts.join("、") || "画布修改";
+        return {
+          description,
+          restore() {
+            const cur = api.getSceneElementsIncludingDeleted();
+            const reverted = [];
+            for (const el of cur) {
+              if (!beforeIds.has(el.id)) continue;
+              const prev = beforeById.get(el.id);
+              reverted.push(prev ? { ...prev } : el);
+            }
+            api.updateScene({
+              elements: reverted,
+              appState: { selectedElementIds: {} },
+              captureUpdate: "IMMEDIATELY",
+            });
+          },
+        };
+      },
+    }),
+    [api, name, info.width, info.height],
+  );
+
   const collab = () => {
     if (native(".collab-button")) native(".collab-button").click();
     else menu("collab-button");
@@ -550,7 +916,24 @@ export default function Studio({
               disabled={!info.props || compact}
               active={nativeProps}
               onClick={() => {
-                if (!compact && info.props) update({ props: !nativeProps });
+                if (!compact && info.props) {
+                  setAiOpen(false);
+                  update({ props: !nativeProps });
+                }
+              }}
+            />
+            <Btn
+              i={Bot}
+              label="Orca AI"
+              title="Orca AI 工作台"
+              active={aiOpen}
+              onClick={() => {
+                if (mer || geo) return;
+                setAiOpen((v) => {
+                  const next = !v;
+                  if (next && layout.props !== false) update({ props: false });
+                  return next;
+                });
               }}
             />
             <Btn
@@ -932,6 +1315,28 @@ export default function Studio({
               )}
             </React.Suspense>
           </Guard>
+        </aside>
+      )}
+      {aiOpen && !focus && !geo && (
+        <aside className="orca-dock" aria-label="Orca AI 工作台">
+          {!compact && (
+            <div
+              className="orca-grip"
+              role="separator"
+              aria-label="拖动调整 AI 面板宽度"
+              onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+              onPointerMove={(e) => {
+                if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                setAiWidth(innerWidth - e.clientX);
+              }}
+            />
+          )}
+          <WorkspacePanel
+            open={aiOpen}
+            onClose={() => setAiOpen(false)}
+            adapter={infiniteAdapter}
+            isDark={document.body.dataset.night === "true"}
+          />
         </aside>
       )}
     </>

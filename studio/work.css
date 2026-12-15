@@ -6,7 +6,7 @@ body.mb #root {
   position: fixed;
   top: var(--top);
   left: calc(var(--rail) + var(--lw));
-  width: calc(100% - var(--rail) - var(--lw) - var(--reserved));
+  width: calc(100% - var(--rail) - var(--lw) - var(--reserved) - var(--aiw, 0px));
   height: calc(100dvh - var(--top) - var(--bottom));
   overflow: visible;
 }

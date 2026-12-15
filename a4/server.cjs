@@ -7,6 +7,8 @@ const proxy = require("../studio/ocr-proxy.cjs");
 const calcProxy = require("../studio/calc-proxy.cjs");
 const videoProxy = require("../studio/video-proxy.cjs");
 const { createVideoProxy } = videoProxy;
+const orcaProxy = require("../studio/orca-proxy.cjs");
+const { classifyIp } = require("../orca/network.cjs");
 const dir = process.env.A4_DIST
   ? path.resolve(process.env.A4_DIST)
   : path.join(__dirname, "dist");
@@ -31,11 +33,12 @@ function allowedRequest(req) {
   const authority = local
     ? "127.0.0.1:" + req.socket.localPort
     : host + ":" + port;
+  const remoteIp = String(req.socket.remoteAddress || "");
+  const lanOrTailscale =
+    remoteIp.startsWith("192.168.100.") || classifyIp(remoteIp) === "tailscale";
   const ok =
     req.headers.host === authority &&
-    (local
-      ? req.socket.remoteAddress === "127.0.0.1"
-      : String(req.socket.remoteAddress || "").startsWith("192.168.100.")) &&
+    (local ? remoteIp === "127.0.0.1" : lanOrTailscale) &&
     (!req.headers.origin || req.headers.origin === "http://" + authority);
   return { ok, local, authority };
 }
@@ -62,7 +65,14 @@ function writeAtomic(filePath, buf) {
   fs.writeFileSync(tmp, buf);
   fs.renameSync(tmp, filePath);
 }
-async function handler(req, res, roomsDir, onScenePut, activeVideoProxy = videoProxy) {
+async function handler(
+  req,
+  res,
+  roomsDir,
+  onScenePut,
+  activeVideoProxy = videoProxy,
+  activeOrcaProxy = orcaProxy,
+) {
   const end = (code) => res.writeHead(code).end();
   const { ok, local, authority } = allowedRequest(req);
   if (!ok) return end(403);
@@ -74,7 +84,7 @@ async function handler(req, res, roomsDir, onScenePut, activeVideoProxy = videoP
   if (file === "a4-socket.io" || file.startsWith("a4-socket.io/")) return;
   if (file === "a4-health") {
     res.setHeader("X-MathBoard-A4", "2");
-    res.setHeader("X-MathBoard-A4-Features", "calc,geo,collab,video");
+    res.setHeader("X-MathBoard-A4-Features", "calc,geo,collab,video,orca");
     return res.end("MathBoard A4");
   }
   const sceneMatch = /^api\/a4-room\/scenes\/([\w-]{20})$/.exec(file);
@@ -185,6 +195,7 @@ async function handler(req, res, roomsDir, onScenePut, activeVideoProxy = videoP
   if (file.startsWith("api/ocr/")) return proxy(req, res, authority);
   if (file.startsWith("api/calc/")) return calcProxy(req, res, authority);
   if (file.startsWith("api/video/")) return activeVideoProxy(req, res, authority);
+  if (file.startsWith("api/orca/")) return activeOrcaProxy(req, res, authority);
   if (!["GET", "HEAD"].includes(req.method)) return end(405);
   if (!/^[\w.-]+$/.test(file) || !Object.hasOwn(mime, file.split(".").at(-1)))
     return end(404);
@@ -200,6 +211,7 @@ function createServer(opts = {}) {
   const activeVideoProxy = opts.videoFetch
     ? createVideoProxy({ fetchImpl: opts.videoFetch })
     : videoProxy;
+  const activeOrcaProxy = opts.orcaProxy || orcaProxy;
   fs.mkdirSync(activeRoomsDir, { recursive: true });
   let io = null;
   const server = http.createServer((req, res) => {
@@ -211,6 +223,7 @@ function createServer(opts = {}) {
       activeRoomsDir,
       (roomId, tag) => io?.to(roomId).emit("scene-updated", { etag: tag }),
       activeVideoProxy,
+      activeOrcaProxy,
     ).catch(() => res.destroy());
   });
   io = new SocketIOServer(server, {

@@ -27,14 +27,22 @@ if (!server.includes("studio/ocr-proxy.cjs")) {
 if (!server.includes("studio/video-proxy.cjs")) {
   const marker = "if(f==='room-health')";
   if (!server.includes(marker)) throw Error("未找到白板服务路由");
-  fs.writeFileSync(
-    room,
-    server.replace(
+  server = server.replace(
+    marker,
+    "if(f.startsWith('api/video/'))return require('./math-build/studio/video-proxy.cjs')(req,res);\n " +
       marker,
-      "if(f.startsWith('api/video/'))return require('./math-build/studio/video-proxy.cjs')(req,res);\n " +
-        marker,
-    ),
   );
+  fs.writeFileSync(room, server);
+}
+if (!server.includes("studio/orca-proxy.cjs")) {
+  const marker = "if(f==='room-health')";
+  if (!server.includes(marker)) throw Error("未找到白板服务路由");
+  server = server.replace(
+    marker,
+    "if(f.startsWith('api/orca/'))return require('./math-build/studio/orca-proxy.cjs')(req,res,ip+':5443');\n " +
+      marker,
+  );
+  fs.writeFileSync(room, server);
 }
 
 const main = "../server.cjs";
@@ -52,27 +60,43 @@ if (!source.includes("studio/ocr-proxy.cjs")) {
 if (!source.includes("studio/video-proxy.cjs")) {
   const marker = "const type=types[";
   if (!source.includes(marker)) throw Error("未找到本机路由");
-  fs.writeFileSync(
-    main,
-    source.replace(
+  source = source.replace(
+    marker,
+    "if(f.startsWith('api/video/'))return require('./math-build/studio/video-proxy.cjs')(req,res).catch(()=>res.destroy());\n " +
       marker,
-      "if(f.startsWith('api/video/'))return require('./math-build/studio/video-proxy.cjs')(req,res).catch(()=>res.destroy());\n " +
-        marker,
-    ),
   );
+  fs.writeFileSync(main, source);
+}
+if (!source.includes("studio/orca-proxy.cjs")) {
+  const marker = "const type=types[";
+  if (!source.includes(marker)) throw Error("未找到本机路由");
+  source = source.replace(
+    marker,
+    "if(f.startsWith('api/orca/'))return require('./math-build/studio/orca-proxy.cjs')(req,res).catch(()=>res.destroy());\n " +
+      marker,
+  );
+  fs.writeFileSync(main, source);
 }
 
 const launcher = "../launch.cjs";
-const boot = fs.readFileSync(launcher, "utf8");
+let boot = fs.readFileSync(launcher, "utf8");
 if (!boot.includes("math-build/a4/server.cjs")) {
   const marker = "ensureService('http://127.0.0.1:5002/health'";
   if (!boot.includes(marker)) throw Error("未找到白板启动器");
-  fs.writeFileSync(
-    launcher,
-    boot.replace(
+  boot = boot.replace(
+    marker,
+    "ensureService('http://192.168.100.82:5080/a4-health','math-build/a4/server.cjs','MathBoard A4').catch(()=>{});\n" +
       marker,
-      "ensureService('http://192.168.100.82:5080/a4-health','math-build/a4/server.cjs','MathBoard A4').catch(()=>{});\n" +
-        marker,
-    ),
   );
+  fs.writeFileSync(launcher, boot);
+}
+if (!boot.includes("math-build/orca/bridge.cjs")) {
+  const marker = "ensureService('http://127.0.0.1:5002/health'";
+  if (!boot.includes(marker)) throw Error("未找到白板启动器");
+  boot = boot.replace(
+    marker,
+    "ensureService('http://127.0.0.1:5005/health','math-build/orca/bridge.cjs','Orca Bridge').catch(()=>{});\n" +
+      marker,
+  );
+  fs.writeFileSync(launcher, boot);
 }

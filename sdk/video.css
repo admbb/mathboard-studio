@@ -87,6 +87,12 @@ body[data-video="side"] .top .ms-switch select {
 }
 body[data-video="side"] footer {
   overflow: auto;
+  padding: 8px 14px;
+  gap: 6px;
+}
+body[data-video="side"] footer button {
+  min-width: 34px;
+  padding: 4px 5px;
 }
 .vc-row,
 .vc-time,
