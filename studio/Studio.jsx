@@ -534,7 +534,8 @@ export default function Studio({
             </div>
           </div>
           <Switch />
-          <div className="mb-actions"><Objects api={api}/>
+          <div className="mb-actions">
+            <Objects api={api} />
             <Btn
               i={Focus}
               only

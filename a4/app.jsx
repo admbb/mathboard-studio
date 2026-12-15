@@ -277,7 +277,14 @@ function App() {
   }
   function add(copy = false) {
     const a = doc.pages.slice(),
-      p = copy ? { ...page, id: uid(), star: false } : sheet(page.paper);
+      p = copy
+        ? {
+            ...page,
+            id: uid(),
+            star: false,
+            items: page.items.map((e) => ({ ...e, id: uid() })),
+          }
+        : sheet(page.paper);
     a.splice(idx + 1, 0, p);
     commit({ ...doc, pages: a, active: p.id });
     if (innerWidth < 760) R(false);
@@ -384,12 +391,23 @@ function App() {
     )
       return;
     const [x, y, f] = point(e);
-    if(["lasso","rect"].includes(tool)){
-    const hit=page.items.findLast(i=>i.customData?.mathObject&&x>=i.x&&y>=i.y&&x<=i.x+i.width&&y<=i.y+i.height)
-    if(hit&&!ids.includes(hit.id)){I([hit.id]);return}
+    if (["lasso", "rect"].includes(tool)) {
+      const hit = page.items.findLast(
+        (i) =>
+          i.customData?.mathObject &&
+          x >= i.x &&
+          y >= i.y &&
+          x <= i.x + i.width &&
+          y <= i.y + i.height,
+      );
+      if (hit && !ids.includes(hit.id)) {
+        I([hit.id]);
+        return;
+      }
     }
     const moving =
-      !sel.some(e=>e.locked) && bounds &&
+      !sel.some((e) => e.locked) &&
+      bounds &&
       x >= bounds.x - 6 &&
       x <= bounds.x + bounds.width + 6 &&
       y >= bounds.y - 6 &&
@@ -582,7 +600,38 @@ function App() {
     <>
       <header className="top">
         <div className="group">
-          <Objects api={api} surface={surface} select={select} pages={doc.pages} transfer={(item,to)=>{if(to===page.id)return;commit({...doc,active:to,pages:doc.pages.map(p=>p===page?{...p,items:p.items.filter(e=>e.id!==item.id)}:p.id===to?{...p,items:[...p.items,item]}:p)},[item.id])}}/><Switch paper busy={status !== "已保存至本机"} />
+          <Switch
+            paper
+            busy={busy || status === "正在保存" || status === "保存失败"}
+          />
+          <Objects
+            api={api}
+            surface={surface}
+            select={select}
+            pages={doc.pages}
+            transfer={(item, to) => {
+              if (to === page.id) return;
+              const moved = doc.pages
+                .find((p) => p.id === to)
+                .items.some((e) => e.id === item.id)
+                ? { ...item, id: uid() }
+                : item;
+              commit(
+                {
+                  ...doc,
+                  active: to,
+                  pages: doc.pages.map((p) =>
+                    p === page
+                      ? { ...p, items: p.items.filter((e) => e.id !== item.id) }
+                      : p.id === to
+                        ? { ...p, items: [...p.items, moved] }
+                        : p,
+                  ),
+                },
+                [moved.id],
+              );
+            }}
+          />
           <Btn
             name="笔记书架"
             icon={BookOpen}
@@ -848,7 +897,7 @@ function App() {
           />
         </div>
         <div className="group">
-          {sel.length > 0 && !sel.some(e=>e.locked) && (
+          {sel.length > 0 && !sel.some((e) => e.locked) && (
             <Btn
               name="删除选区"
               icon={Trash2}

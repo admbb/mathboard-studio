@@ -63,3 +63,15 @@
     background: #354459;
   }
 }
+
+@media (max-width: 420px) {
+  .top .group:first-child .name {
+    display: none;
+  }
+  .top .group:first-child {
+    gap: 0;
+  }
+  .top .ms-switch select {
+    max-width: 76px;
+  }
+}
