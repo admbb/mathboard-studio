@@ -89,6 +89,101 @@ function canIssueLocalToken(req) {
   return { ok: true };
 }
 
+function createTokenStore(dataDir) {
+  fs.mkdirSync(dataDir, { recursive: true });
+  const filePath = path.join(dataDir, "tokens.json");
+
+  function load() {
+    try {
+      if (!fs.existsSync(filePath)) return [];
+      const arr = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function save(rows) {
+    const tmp = filePath + ".tmp." + process.pid + "." + Date.now();
+    fs.writeFileSync(tmp, JSON.stringify(rows, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+  }
+
+  function hashToken(raw) {
+    return crypto.createHash("sha256").update(String(raw)).digest("hex");
+  }
+
+  function issue({ label = "scoped-token", ttlMs = 3600000, scopes = ["read", "propose"] } = {}) {
+    const raw = "mbk_" + crypto.randomBytes(24).toString("hex");
+    const now = Date.now();
+    const record = {
+      id: "tok_" + crypto.randomBytes(6).toString("hex"),
+      label: String(label || "token").slice(0, 64),
+      tokenHash: hashToken(raw),
+      scopes: Array.isArray(scopes) && scopes.length ? scopes.map(String) : ["read"],
+      createdAt: now,
+      expiresAt: ttlMs > 0 ? now + Number(ttlMs) : null,
+      revokedAt: null,
+    };
+    const rows = load();
+    rows.unshift(record);
+    save(rows.slice(0, 100));
+    return { token: raw, record: sanitizePublicPayload(record) };
+  }
+
+  function revoke(idOrToken) {
+    const target = String(idOrToken || "").trim();
+    const targetHash = hashToken(target);
+    const rows = load();
+    let changed = false;
+    for (const r of rows) {
+      if (r.id === target || r.tokenHash === targetHash) {
+        r.revokedAt = Date.now();
+        changed = true;
+      }
+    }
+    if (changed) save(rows);
+    return changed;
+  }
+
+  function verify(rawToken, requiredScope) {
+    if (!rawToken) return { ok: false, reason: "empty" };
+    const h = hashToken(rawToken);
+    const rows = load();
+    const rec = rows.find((r) => r.tokenHash === h);
+    if (!rec) return { ok: false, reason: "not_found" };
+    if (rec.revokedAt) return { ok: false, reason: "revoked" };
+    if (rec.expiresAt && rec.expiresAt <= Date.now()) {
+      return { ok: false, reason: "expired" };
+    }
+    if (requiredScope && !(rec.scopes || []).includes(requiredScope) && !(rec.scopes || []).includes("admin")) {
+      return { ok: false, reason: "insufficient_scope" };
+    }
+    return { ok: true, record: sanitizePublicPayload(rec) };
+  }
+
+  function list() {
+    return load().map(({ tokenHash, ...rest }) => rest);
+  }
+
+  return { issue, revoke, verify, list };
+}
+
+function verifyAccessToken(req, expectedOrOpts, requiredScope) {
+  if (typeof expectedOrOpts === "string") {
+    return verifyBearerToken(req, expectedOrOpts);
+  }
+  const actual = extractBearerToken(req);
+  if (!actual) return false;
+  if (expectedOrOpts?.primaryToken && verifyBearerToken(req, expectedOrOpts.primaryToken)) {
+    return true;
+  }
+  if (expectedOrOpts?.tokenStore) {
+    return expectedOrOpts.tokenStore.verify(actual, requiredScope).ok;
+  }
+  return false;
+}
+
 function enforceAccess(req, routePath, expectedToken, networkOpts = {}) {
   const roleCtx = extractRoleContext(req);
   if (roleCtx.isStudent) {
@@ -127,7 +222,7 @@ function enforceAccess(req, routePath, expectedToken, networkOpts = {}) {
     return { ok: true, network: net, role: roleCtx };
   }
 
-  if (!verifyBearerToken(req, expectedToken)) {
+  if (!verifyAccessToken(req, expectedToken, networkOpts.requiredScope)) {
     return {
       ok: false,
       status: 401,
@@ -217,8 +312,10 @@ function sanitizeSvg(svgText) {
 module.exports = {
   SecurityError,
   initBridgeToken,
+  createTokenStore,
   extractBearerToken,
   verifyBearerToken,
+  verifyAccessToken,
   extractRoleContext,
   canIssueLocalToken,
   enforceAccess,

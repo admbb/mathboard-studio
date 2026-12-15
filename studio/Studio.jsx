@@ -61,6 +61,10 @@ import { getFlags } from "../core/flags";
 import { getV2Db } from "../core/db";
 import { createRevision } from "../core/history";
 import {
+  createMathObject,
+  writeMathObjectToCustomData,
+} from "../features/math/service";
+import {
   exportOfficialExcalidraw,
   importOfficialExcalidraw,
 } from "../features/math/excalidrawExport";
@@ -223,7 +227,8 @@ export default function Studio({
     [lefty, setLefty] = usePref("lefty", false),
     [rail, setRail] = usePref("rail", true),
     [aiOpen, setAiOpen] = useState(false),
-    [aiWidth, setAiWidth] = usePref("aiWidth", 380);
+    [aiWidth, setAiWidth] = usePref("aiWidth", 380),
+    [orcaDock, setOrcaDock] = usePref("orcaDock", "right");
   const initialRoomRef = React.useRef(
     typeof location !== "undefined" && location.hash.startsWith("#room=")
       ? location.hash
@@ -364,7 +369,9 @@ export default function Studio({
   const show = panel && !focus && !geo;
   const aiw =
     aiOpen && !focus && !geo && !compact
-      ? clamp(aiWidth || 380, 310, Math.min(540, width - 520))
+      ? orcaDock === "split"
+        ? clamp(Math.round(width * 0.45), 420, Math.max(420, width - 520))
+        : clamp(aiWidth || 380, 310, Math.min(540, width - 520))
       : 0;
   const nativeProps =
     !!info.props &&
@@ -573,6 +580,7 @@ export default function Studio({
     b.dataset.side = String(side);
     b.dataset.props = String(nativeProps);
     b.dataset.geo = String(geo);
+    b.dataset.orcaDock = String(aiOpen && !focus && !geo && !compact ? orcaDock : "right");
     for (const [n, v] of Object.entries({
       rail: pad,
       lw,
@@ -585,7 +593,7 @@ export default function Studio({
     }))
       b.style.setProperty("--" + n, v + "px");
     requestAnimationFrame(() => api.refresh());
-  }, [width, pad, lw, rw, aiw, bh, compact, side, focus, geo, small, nativeProps]);
+  }, [width, pad, lw, rw, aiw, bh, compact, side, focus, geo, small, nativeProps, aiOpen, orcaDock]);
   const nav = (id) => {
     const [Icon, label] = panels[id];
     return (
@@ -638,11 +646,13 @@ export default function Studio({
         const st = api?.getAppState?.() || {};
         return {
           id: "infinite-canvas",
+          documentId: "infinite-board-main",
           title: st.name || "无限画布",
           width: st.width,
           height: st.height,
         };
       },
+      getDocumentRevision: () => 1,
       getElements: () => api.getSceneElements(),
       getSelectedIds: () => {
         const selMap = api.getAppState().selectedElementIds || {};
@@ -695,22 +705,22 @@ export default function Studio({
               Number.isFinite(args.x) && Number.isFinite(args.y)
                 ? { x: args.x, y: args.y }
                 : freePosition(api, vc.x - fw / 2, vc.y - fh / 2, fw, fh);
+            const mathObj = createMathObject(String(args.latex || ""), {
+              source: "ai",
+            });
             const { element, fileEntry } = createImageElement({
               svg,
               width: fw,
               height: fh,
               x: pos.x,
               y: pos.y,
-              metadata: {
-                excalimath_latex: args.latex,
-                excalimath_type: "equation",
-              },
+              metadata: writeMathObjectToCustomData(mathObj),
             });
             addedFiles.push(fileEntry);
             nextElements.push(element);
             selectedAdded.push(element.id);
             descParts.push("公式");
-          } else if (op.tool === "draw_geometry") {
+          } else if (op.tool === "draw_geometry" || op.tool === "insert_geometry") {
             const vc = viewportCenter();
             const pos = freePosition(api, vc.x - 160, vc.y - 110, 320, 220);
             const built = geometryPrimitivesToElements(
@@ -721,6 +731,35 @@ export default function Studio({
             nextElements.push(...built);
             selectedAdded.push(...built.map((e) => e.id));
             descParts.push(args.title || "几何图");
+          } else if (op.tool === "insert_graph") {
+            const vc = viewportCenter();
+            if (Array.isArray(args.primitives) && args.primitives.length) {
+              const pos = freePosition(api, vc.x - 160, vc.y - 110, 320, 220);
+              const built = geometryPrimitivesToElements(args.primitives, pos.x, pos.y);
+              nextElements.push(...built);
+              selectedAdded.push(...built.map((e) => e.id));
+            } else {
+              const expr = String(args.expression || args.expr || args.fn || "y = x^2");
+              const { svg, width: fw, height: fh } = formula(expr);
+              const pos = freePosition(api, vc.x - fw / 2, vc.y - fh / 2, fw, fh);
+              const mathObj = createMathObject(expr, { source: "ai" });
+              const { element, fileEntry } = createImageElement({
+                svg,
+                width: fw,
+                height: fh,
+                x: pos.x,
+                y: pos.y,
+                metadata: {
+                  ...writeMathObjectToCustomData(mathObj),
+                  excalimath_type: "graph",
+                  sourceName: args.title || `函数图像 ${expr}`,
+                },
+              });
+              addedFiles.push(fileEntry);
+              nextElements.push(element);
+              selectedAdded.push(element.id);
+            }
+            descParts.push(args.title || "函数图像");
           } else if (op.tool === "create_page") {
             const vc = viewportCenter();
             const pos = freePosition(api, vc.x - 280, vc.y - 360, 560, 720);
@@ -751,17 +790,18 @@ export default function Studio({
               const p = args.patch || {};
               if (typeof p.latex === "string" && p.latex.trim()) {
                 const { svg, width: fw, height: fh } = formula(p.latex);
+                const mathObj = createMathObject(p.latex, {
+                  id: cur.customData?.mathObjectV2?.id,
+                  revision: (cur.customData?.mathObjectV2?.revision || 1) + 1,
+                  source: "ai",
+                });
                 const { element, fileEntry } = createImageElement({
                   svg,
                   width: p.width ?? fw,
                   height: p.height ?? fh,
                   x: p.x ?? cur.x,
                   y: p.y ?? cur.y,
-                  metadata: {
-                    ...cur.customData,
-                    excalimath_latex: p.latex,
-                    excalimath_type: "equation",
-                  },
+                  metadata: writeMathObjectToCustomData(mathObj, cur.customData),
                 });
                 addedFiles.push(fileEntry);
                 nextElements[idx] = modify(cur, {
@@ -781,7 +821,11 @@ export default function Studio({
               selectedAdded.push(cur.id);
               descParts.push("修改对象");
             }
-          } else if (op.tool === "insert_courseware") {
+          } else if (
+            op.tool === "insert_courseware" ||
+            op.tool === "insert_image" ||
+            op.tool === "insert_interactive"
+          ) {
             const vc = viewportCenter();
             if (args.artifactId && ["png", "svg"].includes(args.kind)) {
               const { blob } = await fetchArtifactBlob(args.artifactId);
@@ -1499,8 +1543,12 @@ export default function Studio({
         </aside>
       )}
       {aiOpen && !focus && !geo && (
-        <aside className="orca-dock" aria-label="Orca AI 工作台">
-          {!compact && (
+        <aside
+          className="orca-dock"
+          data-orca-dock={orcaDock}
+          aria-label="Orca AI 工作台"
+        >
+          {!compact && orcaDock !== "split" && (
             <div
               className="orca-grip"
               role="separator"
@@ -1508,7 +1556,11 @@ export default function Studio({
               onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
               onPointerMove={(e) => {
                 if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-                setAiWidth(innerWidth - e.clientX);
+                setAiWidth(
+                  orcaDock === "left"
+                    ? e.clientX - pad - lw
+                    : innerWidth - e.clientX,
+                );
               }}
             />
           )}
@@ -1517,6 +1569,8 @@ export default function Studio({
             onClose={() => setAiOpen(false)}
             adapter={infiniteAdapter}
             isDark={document.body.dataset.night === "true"}
+            dock={orcaDock}
+            onDockChange={setOrcaDock}
           />
         </aside>
       )}

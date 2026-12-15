@@ -417,6 +417,77 @@ export class OrcaBridgeClient {
     return this.request("/v1/mcp/config");
   }
 
+  listNodes() {
+    return this.request("/v1/nodes");
+  }
+
+  upsertNode(spec: Record<string, unknown>) {
+    return this.request("/v1/nodes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(spec),
+    });
+  }
+
+  deleteNode(id: string) {
+    return this.request(`/v1/nodes/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  probeNode(id: string) {
+    return this.request(`/v1/nodes/${encodeURIComponent(id)}/probe`, {
+      method: "POST",
+    });
+  }
+
+  activateNode(id: string) {
+    return this.request(`/v1/nodes/${encodeURIComponent(id)}/activate`, {
+      method: "POST",
+    });
+  }
+
+  listProviders() {
+    return this.request("/v1/providers");
+  }
+
+  listTasks(params: { status?: string; sessionId?: string; nodeId?: string } = {}) {
+    const q = new URLSearchParams();
+    if (params.status) q.set("status", params.status);
+    if (params.sessionId) q.set("sessionId", params.sessionId);
+    if (params.nodeId) q.set("nodeId", params.nodeId);
+    const qs = q.toString();
+    return this.request("/v1/tasks" + (qs ? "?" + qs : ""));
+  }
+
+  getTask(taskId: string) {
+    return this.request(`/v1/tasks/${encodeURIComponent(taskId)}`);
+  }
+
+  cancelTask(taskId: string, reason?: string) {
+    return this.request(`/v1/tasks/${encodeURIComponent(taskId)}/cancel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    });
+  }
+
+  listAudit(limit = 60) {
+    return this.request(`/v1/audit?limit=${encodeURIComponent(String(limit))}`);
+  }
+
+  exportMathAgents(all = false) {
+    return this.request(`/v1/registry/export${all ? "?all=1" : ""}`);
+  }
+
+  importMathAgents(jsonText: string) {
+    return this.request("/v1/registry/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ json: jsonText }),
+    });
+  }
+
   async subscribeEvents(
     onEvent: (name: string, data: any) => void,
   ): Promise<() => void> {
@@ -428,7 +499,7 @@ export class OrcaBridgeClient {
       if (closed || !ticketRes?.ticket) return () => {};
       const url = this.resolveUrl(`/v1/events?ticket=${encodeURIComponent(ticketRes.ticket)}`);
       es = new EventSource(url);
-      for (const ev of ["ready", "session:status", "action:pending", "action:updated", "artifact:added"]) {
+      for (const ev of ["ready", "session:status", "task:updated", "action:pending", "action:updated", "artifact:added"]) {
         es.addEventListener(ev, (e: MessageEvent) => {
           try {
             onEvent(ev, JSON.parse(e.data));

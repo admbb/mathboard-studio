@@ -12,6 +12,7 @@ const {
 const {
   SecurityError,
   initBridgeToken,
+  createTokenStore,
   enforceAccess,
   sanitizePublicPayload,
   extractRoleContext,
@@ -22,6 +23,9 @@ const { createMathAgentRegistry } = require("./registry.cjs");
 const { createArtifactManager } = require("./artifacts.cjs");
 const { createSessionManager, validateOperation } = require("./sessions.cjs");
 const { createMcpToolExecutor } = require("./mcp-tools.cjs");
+const { createTaskManager } = require("./tasks.cjs");
+const { createNodeManager } = require("./nodes.cjs");
+const { createProviderRegistry } = require("./providers.cjs");
 
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 
@@ -92,7 +96,16 @@ function createActionQueue(dataDir, onEvent) {
   }
 
   function enqueue({ sessionId = "", source = "manual", summary = "", operations = [] }) {
-    const validOps = (operations || []).map(validateOperation).filter(Boolean);
+    const validOps = [];
+    for (const raw of operations || []) {
+      const v = validateOperation(raw);
+      if (!v) continue;
+      if (Array.isArray(v.batchOperations) && v.batchOperations.length) {
+        validOps.push(...v.batchOperations);
+      } else {
+        validOps.push(v);
+      }
+    }
     if (!validOps.length) {
       throw new SecurityError("没有有效的画布操作", 400, "EMPTY_OPERATIONS");
     }
@@ -144,6 +157,7 @@ function createOrcaBridge(opts = {}) {
   fs.mkdirSync(dataDir, { recursive: true });
 
   const tokenInfo = initBridgeToken(dataDir, opts.token);
+  const tokenStore = createTokenStore(dataDir);
   const sseClients = new Set();
   const sseTickets = new Map();
 
@@ -162,6 +176,7 @@ function createOrcaBridge(opts = {}) {
     runner: opts.cliRunner,
     timeoutMs: opts.cliTimeoutMs,
   });
+  const taskMgr = createTaskManager(dataDir, emitEvent);
   const agentMgr = createAgentManager(cli);
   const mathRegistry = createMathAgentRegistry(dataDir);
   const artifactMgr = createArtifactManager(dataDir);
@@ -172,8 +187,13 @@ function createOrcaBridge(opts = {}) {
     registry: mathRegistry,
     artifacts: artifactMgr,
     actionQueue,
+    taskMgr,
     onEvent: emitEvent,
   });
+  const nodeMgr = createNodeManager(dataDir, {
+    httpPort: opts.httpPort ?? process.env.ORCA_BRIDGE_PORT ?? 5005,
+  });
+  const providerReg = createProviderRegistry({ cli, agentMgr, sessionMgr });
 
   let latestCanvasContext = null;
   let latestExportResult = null;
@@ -182,6 +202,7 @@ function createOrcaBridge(opts = {}) {
     getCanvasContext: () => latestCanvasContext,
     actionQueue,
     artifacts: artifactMgr,
+    taskMgr,
   });
 
   const networkOpts = {
@@ -235,7 +256,12 @@ function createOrcaBridge(opts = {}) {
             error: "学生/只读分享端禁止访问教师本地 Orca Agent",
           }
         : { ok: true }
-      : enforceAccess(req, routePath, tokenInfo.token, networkOpts);
+      : enforceAccess(
+          req,
+          routePath,
+          { primaryToken: tokenInfo.token, tokenStore },
+          networkOpts,
+        );
 
     if (!access.ok) {
       return sendJson(
@@ -254,7 +280,7 @@ function createOrcaBridge(opts = {}) {
           {
             ok: true,
             service: "orca-bridge",
-            version: "1.0.0",
+            version: "2.0.0",
             authRequired: true,
           },
           cors,
@@ -365,6 +391,141 @@ function createOrcaBridge(opts = {}) {
         const removed = mathRegistry.remove(delMathMatch[1]);
         if (!removed) return sendJson(res, 404, { ok: false, error: "未找到该教学 Agent" }, cors);
         return sendJson(res, 200, { ok: true }, cors);
+      }
+
+      if (routePath === "/v1/registry/export" && req.method === "GET") {
+        const includeBuiltin = urlObj.searchParams.get("all") === "1";
+        return sendJson(
+          res,
+          200,
+          { ok: true, json: mathRegistry.exportPresetsJson(includeBuiltin) },
+          cors,
+        );
+      }
+      if (routePath === "/v1/registry/import" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const imported = mathRegistry.importPresetsJson(
+          typeof body.json === "string" ? body.json : JSON.stringify(body),
+        );
+        taskMgr.appendAudit({
+          type: "registry:import",
+          imported: imported.imported,
+        });
+        return sendJson(res, 200, { ok: true, ...imported }, cors);
+      }
+
+      if (routePath === "/v1/nodes" && req.method === "GET") {
+        return sendJson(res, 200, { ok: true, nodes: nodeMgr.list() }, cors);
+      }
+      if (routePath === "/v1/nodes" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const node = nodeMgr.upsert(body);
+        taskMgr.appendAudit({ type: "node:upsert", nodeId: node.id, name: node.name });
+        return sendJson(res, 200, { ok: true, node }, cors);
+      }
+      const nodeDelMatch = /^\/v1\/nodes\/([a-zA-Z0-9_-]{2,48})$/.exec(routePath);
+      if (nodeDelMatch && req.method === "DELETE") {
+        const ok = nodeMgr.remove(nodeDelMatch[1]);
+        if (!ok) return sendJson(res, 404, { ok: false, error: "节点不存在" }, cors);
+        taskMgr.appendAudit({ type: "node:delete", nodeId: nodeDelMatch[1] });
+        return sendJson(res, 200, { ok: true }, cors);
+      }
+      const nodeProbeMatch = /^\/v1\/nodes\/([a-zA-Z0-9_-]{2,48})\/probe$/.exec(routePath);
+      if (nodeProbeMatch && req.method === "POST") {
+        const id = nodeProbeMatch[1];
+        let localSnap = null;
+        if (id === "local") {
+          const [caps, ags] = await Promise.all([
+            cli.probeCapabilities().catch(() => ({ available: false })),
+            agentMgr.discoverAgents().catch(() => []),
+          ]);
+          localSnap = {
+            available: Boolean(caps.available),
+            orcaVersion: caps.cliVersion || null,
+            agents: ags.map((a) => ({ id: a.id, name: a.name, agentType: a.agentType })),
+            capabilities: Object.entries(caps.commands || {})
+              .filter(([, v]) => Boolean(v))
+              .map(([k]) => k),
+          };
+        }
+        const node = await nodeMgr.probe(id, localSnap);
+        if (!node) return sendJson(res, 404, { ok: false, error: "节点不存在" }, cors);
+        return sendJson(res, 200, { ok: true, node }, cors);
+      }
+      const nodeActMatch = /^\/v1\/nodes\/([a-zA-Z0-9_-]{2,48})\/activate$/.exec(routePath);
+      if (nodeActMatch && req.method === "POST") {
+        const node = nodeMgr.setActive(nodeActMatch[1]);
+        if (!node) return sendJson(res, 404, { ok: false, error: "节点不存在" }, cors);
+        taskMgr.appendAudit({ type: "node:activate", nodeId: node.id });
+        return sendJson(res, 200, { ok: true, node }, cors);
+      }
+
+      if (routePath === "/v1/providers" && req.method === "GET") {
+        const providers = await providerReg.listProviders();
+        return sendJson(res, 200, { ok: true, providers }, cors);
+      }
+
+      if (routePath === "/v1/tasks" && req.method === "GET") {
+        const tasks = taskMgr.listTasks({
+          status: urlObj.searchParams.get("status") || undefined,
+          sessionId: urlObj.searchParams.get("sessionId") || undefined,
+          nodeId: urlObj.searchParams.get("nodeId") || undefined,
+        });
+        return sendJson(res, 200, { ok: true, tasks }, cors);
+      }
+      const taskGetMatch = /^\/v1\/tasks\/(task_[a-f0-9]{16})$/.exec(routePath);
+      if (taskGetMatch && req.method === "GET") {
+        const task = taskMgr.getTask(taskGetMatch[1]);
+        if (!task) return sendJson(res, 404, { ok: false, error: "任务不存在" }, cors);
+        return sendJson(res, 200, { ok: true, task }, cors);
+      }
+      const taskCancelMatch = /^\/v1\/tasks\/(task_[a-f0-9]{16})\/cancel$/.exec(routePath);
+      if (taskCancelMatch && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const task = taskMgr.cancelTask(taskCancelMatch[1], body.reason);
+        if (!task) return sendJson(res, 404, { ok: false, error: "任务不存在" }, cors);
+        return sendJson(res, 200, { ok: true, task }, cors);
+      }
+
+      if (routePath === "/v1/audit" && req.method === "GET") {
+        const limit = Number(urlObj.searchParams.get("limit") || 100);
+        return sendJson(res, 200, { ok: true, entries: taskMgr.listAudit(limit) }, cors);
+      }
+
+      if (routePath === "/v1/tokens" && req.method === "GET") {
+        return sendJson(res, 200, { ok: true, tokens: tokenStore.list() }, cors);
+      }
+      if (routePath === "/v1/tokens/issue" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const issued = tokenStore.issue({
+          label: body.label,
+          ttlMs: body.ttlMs,
+          scopes: body.scopes,
+        });
+        taskMgr.appendAudit({
+          type: "token:issued",
+          tokenId: issued.record.id,
+          label: issued.record.label,
+        });
+        // Return the one-time raw scoped token directly (record is already sanitized; tokenHash is excluded in list()).
+        const outBuf = Buffer.from(
+          JSON.stringify({ ok: true, token: issued.token, record: issued.record }),
+          "utf8",
+        );
+        res.writeHead(201, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Length": String(outBuf.length),
+          ...cors,
+        });
+        return res.end(outBuf);
+      }
+      if (routePath === "/v1/tokens/revoke" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const ok = tokenStore.revoke(body.id || body.token);
+        taskMgr.appendAudit({ type: "token:revoked", target: body.id || "token", ok });
+        return sendJson(res, 200, { ok }, cors);
       }
 
       if (routePath === "/v1/sessions" && req.method === "GET") {
@@ -487,6 +648,23 @@ function createOrcaBridge(opts = {}) {
         const body = await readJsonBody(req);
         const updated = actionQueue.decide(actDecMatch[1], body.decision, body);
         if (!updated) return sendJson(res, 404, { ok: false, error: "未找到待确认操作" }, cors);
+        taskMgr.appendAudit({
+          type: `action:${body.decision}`,
+          batchId: updated.id,
+          sessionId: updated.sessionId,
+          summary: updated.summary,
+          note: body.note,
+        });
+        if (updated.sessionId) {
+          const linked = taskMgr.listTasks({ sessionId: updated.sessionId })[0];
+          if (linked) {
+            taskMgr.transition(
+              linked.taskId,
+              body.decision === "rejected" ? "cancelled" : "succeeded",
+              { note: body.note },
+            );
+          }
+        }
         return sendJson(res, 200, { ok: true, action: updated }, cors);
       }
 
@@ -649,6 +827,10 @@ function createOrcaBridge(opts = {}) {
       };
     },
     cli,
+    taskMgr,
+    nodeMgr,
+    providerReg,
+    tokenStore,
     agentMgr,
     mathRegistry,
     artifactMgr,

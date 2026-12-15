@@ -181,8 +181,8 @@ body.mb[data-night="true"] .orca-icon-btn:hover {
 
 .orca-ws-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--rule, #dbe2ed);
   flex: none;
@@ -195,14 +195,15 @@ body.mb[data-night="true"] .orca-icon-btn:hover {
   border-radius: 8px;
   background: transparent;
   color: var(--mute, #586980);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
-  padding: 4px 6px;
+  padding: 4px 3px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
+  white-space: nowrap;
 }
 
 .orca-ws-tabs button[aria-selected="true"] {
@@ -472,4 +473,104 @@ body.mb[data-night="true"] .orca-code {
   border: 1px solid var(--rule, #dbe2ed);
   border-radius: 8px;
   background: #ffffff;
+}
+
+.orca-dock[data-orca-dock="left"] {
+  left: calc(var(--rail, 0px) + var(--lw, 0px));
+  right: auto;
+  border-left: 0;
+  border-right: 1px solid var(--rule, #dbe2ed);
+  box-shadow: 4px 0 18px rgba(18, 39, 85, 0.06);
+}
+
+.orca-dock[data-orca-dock="left"] .orca-grip {
+  left: auto;
+  right: -4px;
+}
+
+body.mb[data-orca-dock="left"]:not([data-compact="true"]) #root {
+  left: calc(var(--rail) + var(--lw) + var(--aiw, 0px));
+}
+
+aside.orca-a4-dock[data-orca-dock="left"] {
+  order: -1;
+}
+
+aside.orca-a4-dock[data-orca-dock="split"] {
+  width: min(540px, 46vw);
+}
+
+.orca-dock-group {
+  display: inline-flex;
+  border: 1px solid var(--rule, #dbe2ed);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.orca-dock-group button {
+  border: 0;
+  background: transparent;
+  color: var(--mute, #586980);
+  font-size: 11px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.orca-dock-group button[aria-pressed="true"] {
+  background: var(--tint, #e3eeff);
+  color: var(--accent, #1b60c7);
+  font-weight: 600;
+}
+
+.orca-ctx-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.orca-ctx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--soft, #f1f5fb);
+  border: 1px solid var(--rule, #dbe2ed);
+  color: inherit;
+  max-width: 100%;
+}
+
+:root[data-theme="dark"] .orca-ctx-chip,
+body.mb[data-night="true"] .orca-ctx-chip {
+  background: #222e42;
+  border-color: #3a4a64;
+}
+
+.orca-ctx-chip button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.75;
+}
+
+.orca-task-row,
+.orca-audit-item {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--rule, #dbe2ed);
+  font-size: 12px;
+}
+
+:root[data-theme="dark"] .orca-task-row,
+:root[data-theme="dark"] .orca-audit-item,
+body.mb[data-night="true"] .orca-task-row,
+body.mb[data-night="true"] .orca-audit-item {
+  border-color: #324055;
 }

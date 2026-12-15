@@ -3,6 +3,7 @@ export interface CanvasFormulaInfo {
   latex: string;
   x: number;
   y: number;
+  version?: number;
 }
 
 export interface CanvasTextInfo {
@@ -10,6 +11,7 @@ export interface CanvasTextInfo {
   text: string;
   x: number;
   y: number;
+  version?: number;
 }
 
 export interface CanvasSelectionItem {
@@ -19,6 +21,7 @@ export interface CanvasSelectionItem {
   y: number;
   width: number;
   height: number;
+  version?: number;
   latex?: string;
   text?: string;
   objectType?: string;
@@ -27,8 +30,13 @@ export interface CanvasSelectionItem {
 
 export interface CanvasContextSnapshot {
   mode: "infinite" | "a4";
+  scope: "selection" | "page";
+  documentId: string;
+  baseRevision: number;
+  elementVersions: Record<string, number>;
   page: {
     id: string;
+    documentId?: string;
     title: string;
     paper?: string;
     pageNumber?: number;
@@ -42,7 +50,12 @@ export interface CanvasContextSnapshot {
   inkCount: number;
   shapes: Array<{ id: string; type: string; x: number; y: number; width: number; height: number }>;
   images: Array<{ id: string; x: number; y: number; width: number; height: number; name?: string }>;
-  interactiveObjects: Array<{ id: string; objectType: string; title: string }>;
+  interactiveObjects: Array<{
+    id: string;
+    objectType: string;
+    title: string;
+    config?: any;
+  }>;
   totalElements: number;
   screenshot?: string;
 }
@@ -53,9 +66,19 @@ export interface AppliedBatchRollback {
 }
 
 export interface CanvasOperation {
+  operationId?: string;
+  taskId?: string;
+  documentId?: string;
+  pageId?: string;
+  baseRevision?: number;
+  expectedElementVersions?: Record<string, number>;
   tool:
     | "insert_formula"
     | "draw_geometry"
+    | "insert_geometry"
+    | "insert_graph"
+    | "insert_image"
+    | "insert_interactive"
     | "create_page"
     | "modify_object"
     | "insert_courseware"
@@ -70,6 +93,7 @@ export interface CanvasAdapter {
   getPageInfo: () => CanvasContextSnapshot["page"];
   getElements: () => any[];
   getSelectedIds: () => string[];
+  getDocumentRevision?: () => number;
   captureScreenshot: () => Promise<string | null>;
   applyOperations: (
     ops: CanvasOperation[],
@@ -79,7 +103,7 @@ export interface CanvasAdapter {
 }
 
 function summarizeElementKind(el: any): string {
-  if (el?.customData?.excalimath_latex) return "formula";
+  if (el?.customData?.mathObjectV2?.latex || el?.customData?.excalimath_latex) return "formula";
   if (el?.customData?.excalimath_type === "graph") return "graph";
   if (el?.customData?.geogebra) return "geogebra";
   if (el?.customData?.mathObject) return "mathObject:" + el.customData.mathObject.type;
@@ -88,10 +112,26 @@ function summarizeElementKind(el: any): string {
 
 export async function captureCanvasContext(
   adapter: CanvasAdapter,
-  { includeScreenshot = false }: { includeScreenshot?: boolean } = {},
+  {
+    includeScreenshot = false,
+    scope = "selection",
+    excludedIds = [],
+  }: {
+    includeScreenshot?: boolean;
+    scope?: "selection" | "page";
+    excludedIds?: string[];
+  } = {},
 ): Promise<CanvasContextSnapshot> {
-  const elements = (adapter.getElements() || []).filter((e) => !e?.isDeleted);
+  const pageInfo = adapter.getPageInfo();
+  const excludedSet = new Set(excludedIds || []);
+  const allElements = (adapter.getElements() || []).filter(
+    (e) => !e?.isDeleted && !e?.customData?.nbPage && !excludedSet.has(e.id),
+  );
   const selSet = new Set(adapter.getSelectedIds() || []);
+  const useSelectionOnly = scope === "selection" && selSet.size > 0;
+  const scopedElements = useSelectionOnly
+    ? allElements.filter((e) => selSet.has(e.id))
+    : allElements;
 
   const formulas: CanvasFormulaInfo[] = [];
   const texts: CanvasTextInfo[] = [];
@@ -99,22 +139,23 @@ export async function captureCanvasContext(
   const images: CanvasContextSnapshot["images"] = [];
   const interactiveObjects: CanvasContextSnapshot["interactiveObjects"] = [];
   const selection: CanvasSelectionItem[] = [];
+  const elementVersions: Record<string, number> = {};
   let inkCount = 0;
 
-  for (const el of elements) {
-    if (el.customData?.nbPage) continue;
-    const kind = summarizeElementKind(el);
+  for (const el of allElements) {
+    elementVersions[String(el.id)] = Math.max(1, Number(el.version || 1));
     if (selSet.has(el.id)) {
+      const latex =
+        el.customData?.mathObjectV2?.latex || el.customData?.excalimath_latex;
       selection.push({
         id: String(el.id),
-        kind,
+        kind: summarizeElementKind(el),
         x: Math.round(el.x || 0),
         y: Math.round(el.y || 0),
         width: Math.round(el.width || 0),
         height: Math.round(el.height || 0),
-        ...(el.customData?.excalimath_latex
-          ? { latex: String(el.customData.excalimath_latex) }
-          : {}),
+        version: Number(el.version || 1),
+        ...(latex ? { latex: String(latex) } : {}),
         ...(el.type === "text" && el.text ? { text: String(el.text) } : {}),
         ...(el.customData?.mathObject
           ? {
@@ -124,15 +165,20 @@ export async function captureCanvasContext(
           : {}),
       });
     }
+  }
 
+  for (const el of scopedElements) {
+    const latex =
+      el.customData?.mathObjectV2?.latex || el.customData?.excalimath_latex;
     if (el.type === "freedraw") {
       inkCount += 1;
-    } else if (el.customData?.excalimath_latex) {
+    } else if (latex) {
       formulas.push({
         id: String(el.id),
-        latex: String(el.customData.excalimath_latex),
+        latex: String(latex),
         x: Math.round(el.x || 0),
         y: Math.round(el.y || 0),
+        version: Number(el.version || 1),
       });
     } else if (el.type === "text") {
       texts.push({
@@ -140,12 +186,20 @@ export async function captureCanvasContext(
         text: String(el.text || "").slice(0, 300),
         x: Math.round(el.x || 0),
         y: Math.round(el.y || 0),
+        version: Number(el.version || 1),
       });
-    } else if (el.customData?.mathObject) {
+    } else if (el.customData?.mathObject || el.customData?.geogebra) {
       interactiveObjects.push({
         id: String(el.id),
-        objectType: String(el.customData.mathObject.type || "web"),
-        title: String(el.customData.mathObject.title || ""),
+        objectType: String(
+          el.customData?.mathObject?.type || (el.customData?.geogebra ? "geogebra" : "web"),
+        ),
+        title: String(el.customData?.mathObject?.title || "交互对象"),
+        ...(el.customData?.mathObject?.video
+          ? { config: { video: el.customData.mathObject.video } }
+          : el.customData?.geogebra
+            ? { config: { geogebra: true } }
+            : {}),
       });
     } else if (el.type === "image") {
       images.push({
@@ -178,15 +232,21 @@ export async function captureCanvasContext(
 
   return {
     mode: adapter.mode,
-    page: adapter.getPageInfo(),
+    scope: useSelectionOnly ? "selection" : scope,
+    documentId:
+      pageInfo.documentId ||
+      (adapter.mode === "infinite" ? "infinite-board-main" : pageInfo.id || "a4-doc"),
+    baseRevision: adapter.getDocumentRevision ? adapter.getDocumentRevision() : 1,
+    elementVersions,
+    page: pageInfo,
     selection,
-    formulas: formulas.slice(0, 40),
-    texts: texts.slice(0, 40),
+    formulas,
+    texts,
     inkCount,
-    shapes: shapes.slice(0, 60),
-    images: images.slice(0, 40),
-    interactiveObjects: interactiveObjects.slice(0, 30),
-    totalElements: elements.length,
+    shapes,
+    images,
+    interactiveObjects,
+    totalElements: allElements.length,
     ...(screenshot ? { screenshot } : {}),
   };
 }

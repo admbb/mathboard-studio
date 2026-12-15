@@ -658,6 +658,7 @@ function App() {
     [collabInput, setCollabInput] = useState(""),
     [collabCopied, setCollabCopied] = useState(false),
     [aiOpen, setAiOpen] = useState(false),
+    [orcaDock, setOrcaDock] = useState("right"),
     [collabHostRoom, setCollabHostRoom] = useState("");
 
   const area = useRef(),
@@ -709,6 +710,7 @@ function App() {
         const sz = pageSize(curPage);
         return {
           id: curPage?.id || "",
+          documentId: curDoc?.id || "a4-doc",
           title: curDoc?.title || "A4 笔记",
           paper: curPage?.paper || "空白",
           pageNumber: curIdx + 1,
@@ -717,6 +719,7 @@ function App() {
           height: Math.round(sz.h),
         };
       },
+      getDocumentRevision: () => Number(docRef.current?.revision || 1),
       getElements: () => {
         const curDoc = docRef.current;
         const curPage = curDoc?.pages?.find((p) => p.id === curDoc.active);
@@ -774,13 +777,15 @@ function App() {
               height,
               x,
               y,
-              metadata: { excalimath_latex: args.latex, excalimath_type: "equation" },
+              metadata: writeMathObjectToCustomData(
+                createMathObject(String(args.latex || ""), { source: "ai" }),
+              ),
             });
             const el = { ...element, url: fileEntry.dataURL };
             targetPage.items.push(el);
             selectedAdded.push(el.id);
             descParts.push("公式");
-          } else if (op.tool === "draw_geometry") {
+          } else if (op.tool === "draw_geometry" || op.tool === "insert_geometry") {
             const pIdx = getActivePageIdx();
             const targetPage = workingDoc.pages[pIdx];
             const sz = pageSize(targetPage);
@@ -800,6 +805,56 @@ function App() {
             targetPage.items.push(...built);
             selectedAdded.push(...built.map((e) => e.id));
             descParts.push(args.title || "几何图");
+          } else if (op.tool === "insert_graph") {
+            const pIdx = getActivePageIdx();
+            const targetPage = workingDoc.pages[pIdx];
+            const sz = pageSize(targetPage);
+            if (Array.isArray(args.primitives) && args.primitives.length) {
+              const startY = Math.min(
+                sz.h - 240,
+                Math.max(48, ...targetPage.items.map((e) => e.y + e.height + 16)),
+              );
+              const built = geometryPrimitivesToElements(
+                args.primitives,
+                64,
+                startY,
+              ).map((el) => ({
+                ...el,
+                x: Math.max(8, Math.min(sz.w - (el.width || 4) - 8, el.x)),
+                y: Math.max(8, Math.min(sz.h - (el.height || 4) - 8, el.y)),
+              }));
+              targetPage.items.push(...built);
+              selectedAdded.push(...built.map((e) => e.id));
+            } else {
+              const expr = String(args.expression || args.expr || args.fn || "y = x^2");
+              const { svg, width: fw, height: fh } = formula(expr);
+              const k = Math.min(1, (sz.w - 48) / Math.max(1, fw), (sz.h - 48) / Math.max(1, fh));
+              const width = Math.max(16, fw * k);
+              const height = Math.max(16, fh * k);
+              const x = Math.max(24, (sz.w - width) / 2);
+              const y = Math.min(
+                sz.h - height - 24,
+                Math.max(48, ...targetPage.items.map((e) => e.y + e.height + 16)),
+              );
+              const { element, fileEntry } = createImageElement({
+                svg,
+                width,
+                height,
+                x,
+                y,
+                metadata: {
+                  ...writeMathObjectToCustomData(
+                    createMathObject(expr, { source: "ai" }),
+                  ),
+                  excalimath_type: "graph",
+                  sourceName: args.title || `函数图像 ${expr}`,
+                },
+              });
+              const el = { ...element, url: fileEntry.dataURL };
+              targetPage.items.push(el);
+              selectedAdded.push(el.id);
+            }
+            descParts.push(args.title || "函数图像");
           } else if (op.tool === "create_page") {
             const pIdx = getActivePageIdx();
             const newPage = sheet(args.paper || "空白", {
@@ -826,17 +881,18 @@ function App() {
               const p = args.patch || {};
               if (typeof p.latex === "string" && p.latex.trim()) {
                 const { svg, width: fw, height: fh } = formula(p.latex);
+                const mathObj = createMathObject(p.latex, {
+                  id: cur.customData?.mathObjectV2?.id,
+                  revision: (cur.customData?.mathObjectV2?.revision || 1) + 1,
+                  source: "ai",
+                });
                 const { element, fileEntry } = createImageElement({
                   svg,
                   width: p.width ?? fw,
                   height: p.height ?? fh,
                   x: p.x ?? cur.x,
                   y: p.y ?? cur.y,
-                  metadata: {
-                    ...cur.customData,
-                    excalimath_latex: p.latex,
-                    excalimath_type: "equation",
-                  },
+                  metadata: writeMathObjectToCustomData(mathObj, cur.customData),
                 });
                 selectedAdded.push(cur.id);
                 return modify(cur, {
@@ -856,7 +912,11 @@ function App() {
               return modify(cur, patchObj);
             });
             descParts.push("修改对象");
-          } else if (op.tool === "insert_courseware") {
+          } else if (
+            op.tool === "insert_courseware" ||
+            op.tool === "insert_image" ||
+            op.tool === "insert_interactive"
+          ) {
             const pIdx = getActivePageIdx();
             const targetPage = workingDoc.pages[pIdx];
             const sz = pageSize(targetPage);
@@ -3495,12 +3555,18 @@ function App() {
           </div>
         </div>
         {aiOpen && !focusMode && (
-          <aside className="orca-a4-dock" aria-label="Orca AI 工作台">
+          <aside
+            className="orca-a4-dock"
+            data-orca-dock={orcaDock}
+            aria-label="Orca AI 工作台"
+          >
             <WorkspacePanel
               open={aiOpen}
               onClose={() => setAiOpen(false)}
               adapter={a4Adapter}
               isDark={isDarkTheme}
+              dock={orcaDock}
+              onDockChange={setOrcaDock}
             />
           </aside>
         )}

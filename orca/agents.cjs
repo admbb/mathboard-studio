@@ -59,10 +59,19 @@ function createAgentManager(cli) {
     return installed.map((item) => {
       const id = String(item.id || "");
       const auth = computeAuthStatus(id, accountResult);
+      const agentType = cli.helpers?.classifyAgentType
+        ? cli.helpers.classifyAgentType({ ...item, environment })
+        : id === "copilot"
+          ? "terminal_cli"
+          : environment && environment !== "local"
+            ? "paired_remote"
+            : "structured_chat";
       return {
         id,
         name: String(item.name || id),
         isDefault: Boolean(item.default),
+        agentType,
+        supportsOrchestration: agentType === "terminal_cli",
         authReady: auth.authReady,
         authStatus: auth.authStatus,
         surfaces: id === "dsh" ? ["chat"] : ["chat", "terminal"],

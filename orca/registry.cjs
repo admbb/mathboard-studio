@@ -3,16 +3,39 @@ const path = require("node:path");
 const { SecurityError } = require("./security.cjs");
 
 const VALID_MCP_TOOLS = [
-  "get_canvas_context",
+  "list_notebooks",
+  "get_current_page",
+  "get_selected_elements",
+  "capture_canvas",
+  "read_formula",
   "insert_formula",
-  "draw_geometry",
+  "insert_geometry",
+  "insert_graph",
+  "insert_image",
+  "insert_interactive",
   "create_page",
+  "propose_canvas_changes",
+  "get_task_status",
+  // V1.0 backward-compatible aliases
+  "get_canvas_context",
+  "draw_geometry",
   "modify_object",
   "insert_courseware",
   "export_canvas",
 ];
 
-const VALID_ARTIFACT_TYPES = ["png", "svg", "html", "pdf", "mp4", "latex"];
+const VALID_ARTIFACT_TYPES = [
+  "png",
+  "svg",
+  "html",
+  "pdf",
+  "mp4",
+  "latex",
+  "geogebra",
+  "excalidraw",
+  "markdown",
+  "mathjson",
+];
 
 const BUILTIN_MATH_AGENTS = [
   {
@@ -94,16 +117,107 @@ const BUILTIN_MATH_AGENTS = [
     defaultOrcaAgent: "codex",
     allowedTools: [
       "get_canvas_context",
+      "get_selected_elements",
       "insert_formula",
-      "draw_geometry",
-      "modify_object",
+      "insert_geometry",
+      "propose_canvas_changes",
     ],
-    artifactTypes: ["latex", "png", "pdf"],
+    artifactTypes: ["latex", "markdown", "png", "pdf"],
     systemPrompt:
       "你是 MathGrader 批改助教。请仔细比对学生或板书中的已知条件与每一步推导，指出正确与错误环节；若发现笔误，可通过 insert_formula 插入订正过程与说明。",
     quickPrompts: [
       { id: "diagnose-page", label: "诊断当前笔迹", prompt: "请结合当前页面上下文和截图检查解答步骤是否正确，若有错漏指出原因并给出订正公式。" },
       { id: "variant-problem", label: "生成变式练习", prompt: "根据当前页面核心错题，设计一道同类型变式训练题并给出解答提示。" },
+    ],
+  },
+  {
+    id: "MathGeometry",
+    name: "MathGeometry · GeoGebra 动态几何",
+    role: "动态几何结构分析与 GeoGebra 构造",
+    description: "根据几何条件构造可拖动动态点线圆参数，输出 GeoGebra 或矢量几何图元。",
+    builtin: true,
+    defaultOrcaAgent: "codex",
+    allowedTools: ["get_selected_elements", "insert_geometry", "insert_interactive", "propose_canvas_changes"],
+    artifactTypes: ["geogebra", "svg", "png"],
+    systemPrompt:
+      "你是 MathGeometry 动态几何助教。优先提取已知点/线段/圆锥曲线约束，输出 GeoGebra 构造命令脚本或矢量图元预览方案。",
+    quickPrompts: [
+      { id: "ggb-locus", label: "构造动态轨迹", prompt: "针对当前几何问题构造可参数调节的动态轨迹演示，输出结构化几何操作。" },
+    ],
+  },
+  {
+    id: "MathGraph",
+    name: "MathGraph · 函数图像与性质",
+    role: "函数分析、极值零点与参数图像生成",
+    description: "分析一次/二次/指对/三角/导数函数特征，生成高精度坐标系与函数曲线。",
+    builtin: true,
+    defaultOrcaAgent: "codex",
+    allowedTools: ["read_formula", "insert_graph", "insert_formula", "propose_canvas_changes"],
+    artifactTypes: ["svg", "mathjson", "png"],
+    systemPrompt:
+      "你是 MathGraph 函数分析专家。读取页面函数解析式，计算定义域、单调区间与零点后通过 insert_graph 或 draw_geometry 提交图像预览。",
+    quickPrompts: [
+      { id: "plot-selected", label: "绘制选中函数图像", prompt: "读取选中公式并生成带坐标轴、渐近线或切线的函数图像。" },
+    ],
+  },
+  {
+    id: "MathOCR",
+    name: "MathOCR · 多模态公式识别",
+    role: "手写笔迹与截图公式结构化转换",
+    description: "对截屏或框选手写公式图像进行 LaTeX 结构还原，供教师确认后转正为可编辑公式。",
+    builtin: true,
+    defaultOrcaAgent: "antigravity",
+    allowedTools: ["capture_canvas", "get_selected_elements", "insert_formula"],
+    artifactTypes: ["latex", "mathjson"],
+    systemPrompt:
+      "你是 MathOCR 识别专家。谨慎识别手写或图片中的数学式并给出标准 LaTeX 候选，由教师确认后替换原笔迹。",
+    quickPrompts: [
+      { id: "ocr-selection", label: "识别选中截图公式", prompt: "请结合画布截图提取手写数学式并输出规范 LaTeX 插入建议。" },
+    ],
+  },
+  {
+    id: "MathVerify",
+    name: "MathVerify · 推理核验与边界讨论",
+    role: "等价性核验、增根检测与分类讨论审查",
+    description: "核对多行推导每步等价性，提示定义域漏解、分母非零与参数讨论遗漏。",
+    builtin: true,
+    defaultOrcaAgent: "codex",
+    allowedTools: ["read_formula", "get_selected_elements", "insert_formula"],
+    artifactTypes: ["latex", "markdown"],
+    systemPrompt:
+      "你是 MathVerify 严密性审查专家。逐行检查当前页面公式与推导步骤，指出不等价变形、增根风险及边界情形。",
+    quickPrompts: [
+      { id: "verify-steps", label: "逐步审查推导等价性", prompt: "检查选中或当前页面推导过程是否存在增根、漏解或隐含条件遗漏。" },
+    ],
+  },
+  {
+    id: "MathExercise",
+    name: "MathExercise · 分层习题生成",
+    role: "基础/提升/拓展分层例题与变式设计",
+    description: "依据当前板书知识点自动生成分层练习、阶梯提示与对应解答板书页。",
+    builtin: true,
+    defaultOrcaAgent: "codex",
+    allowedTools: ["get_current_page", "create_page", "insert_formula", "propose_canvas_changes"],
+    artifactTypes: ["latex", "markdown", "pdf"],
+    systemPrompt:
+      "你是 MathExercise 题库与变式设计助教。结合本节课板书内容，设计基础巩固、中档变式与综合压轴三梯次练习题。",
+    quickPrompts: [
+      { id: "tiered-set", label: "生成分层变式题页", prompt: "新建一页 A4 练习页并按基础/进阶结构排版变式训练与关键公式。" },
+    ],
+  },
+  {
+    id: "MathLab",
+    name: "MathLab · 交互仿真实验室",
+    role: "交互 HTML 实验、数值滑块与规律探究",
+    description: "编写纯本地无外部依赖的 HTML5 + Canvas/SVG 交互探究微件。",
+    builtin: true,
+    defaultOrcaAgent: "antigravity",
+    allowedTools: ["get_current_page", "insert_interactive", "insert_courseware", "propose_canvas_changes"],
+    artifactTypes: ["html", "svg", "excalidraw"],
+    systemPrompt:
+      "你是 MathLab 交互实验研发专家。设计单文件自包含 HTML 数学探究实验（支持滑块实时调节与图形反馈），无外网 CDN 依赖。",
+    quickPrompts: [
+      { id: "param-lab", label: "生成参数滑动实验", prompt: "制作一个含参数滑块和实时图形渲染的自包含交互 HTML 实验并提交插入确认。" },
     ],
   },
 ];
@@ -202,11 +316,45 @@ function createMathAgentRegistry(dataDir) {
     return true;
   }
 
+  function exportPresetsJson(includeBuiltin = false) {
+    const items = includeBuiltin ? list() : loadCustom();
+    return JSON.stringify(
+      {
+        format: "mathboard-math-agents",
+        schemaVersion: 2,
+        exportedAt: Date.now(),
+        items,
+      },
+      null,
+      2,
+    );
+  }
+
+  function importPresetsJson(jsonText) {
+    const parsed = JSON.parse(String(jsonText || "{}"));
+    const rows = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.items)
+        ? parsed.items
+        : null;
+    if (!rows) {
+      throw new SecurityError("无效的 Math Agent 配置 JSON", 400, "INVALID_AGENT_IMPORT");
+    }
+    const imported = [];
+    for (const spec of rows) {
+      if (!spec?.id || BUILTIN_MATH_AGENTS.some((b) => b.id === spec.id)) continue;
+      imported.push(register(spec));
+    }
+    return { imported: imported.length, items: imported };
+  }
+
   return {
     list,
     get,
     register,
     remove,
+    exportPresetsJson,
+    importPresetsJson,
     VALID_MCP_TOOLS,
     VALID_ARTIFACT_TYPES,
   };

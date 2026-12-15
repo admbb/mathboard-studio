@@ -35,6 +35,26 @@ const TYPE_SPECS = {
     mimeType: "text/plain; charset=utf-8",
     maxBytes: 256 * 1024,
   },
+  geogebra: {
+    ext: "ggb.json",
+    mimeType: "application/json; charset=utf-8",
+    maxBytes: 8 * 1024 * 1024,
+  },
+  excalidraw: {
+    ext: "excalidraw",
+    mimeType: "application/json; charset=utf-8",
+    maxBytes: 16 * 1024 * 1024,
+  },
+  markdown: {
+    ext: "md",
+    mimeType: "text/markdown; charset=utf-8",
+    maxBytes: 2 * 1024 * 1024,
+  },
+  mathjson: {
+    ext: "math.json",
+    mimeType: "application/json; charset=utf-8",
+    maxBytes: 2 * 1024 * 1024,
+  },
 };
 
 function inferType({ type, name, mimeType }) {
@@ -46,9 +66,13 @@ function inferType({ type, name, mimeType }) {
   if (m.includes("html")) return "html";
   if (m.includes("pdf")) return "pdf";
   if (m.includes("mp4")) return "mp4";
+  if (m.includes("markdown")) return "markdown";
   if (m.includes("tex") || m.includes("latex")) return "latex";
   const ext = path.extname(String(name || "")).toLowerCase().replace(/^\./, "");
   if (ext === "tex") return "latex";
+  if (ext === "md") return "markdown";
+  if (ext === "ggb") return "geogebra";
+  if (ext === "excalidraw") return "excalidraw";
   if (TYPE_SPECS[ext]) return ext;
   return "";
 }
@@ -115,12 +139,24 @@ function validateAndNormalizeBuffer(kind, buf) {
     }
     return Buffer.from(text, "utf8");
   }
-  if (kind === "latex") {
+  if (kind === "latex" || kind === "markdown") {
     const text = buf.toString("utf8").trim();
     if (!text) {
-      throw new SecurityError("LaTeX 内容不能为空", 400, "INVALID_LATEX");
+      throw new SecurityError(`${kind} 内容不能为空`, 400, "INVALID_TEXT_ARTIFACT");
     }
     return Buffer.from(text, "utf8");
+  }
+  if (kind === "excalidraw" || kind === "mathjson" || kind === "geogebra") {
+    const rawText = buf.toString("utf8").trim();
+    if (!rawText) throw new SecurityError(`${kind} 内容不能为空`, 400, "INVALID_ARTIFACT");
+    if (kind !== "geogebra" || rawText.startsWith("{") || rawText.startsWith("[")) {
+      try {
+        JSON.parse(rawText);
+      } catch {
+        throw new SecurityError(`${kind} JSON 解析失败`, 400, "INVALID_JSON_ARTIFACT");
+      }
+    }
+    return buf;
   }
   return buf;
 }
@@ -163,7 +199,7 @@ function createArtifactManager(dataDir) {
   function saveFromInput(payload = {}) {
     const kind = inferType(payload);
     if (!kind) {
-      throw new SecurityError("仅支持 PNG、SVG、HTML、PDF、MP4、LaTeX 产物", 400, "UNSUPPORTED_ARTIFACT_TYPE");
+      throw new SecurityError("不支持的产物类型，仅支持 PNG/SVG/HTML/PDF/MP4/LaTeX/GeoGebra/Excalidraw/Markdown/MathJSON", 400, "UNSUPPORTED_ARTIFACT_TYPE");
     }
     const rawBuf = decodeInputBuffer(payload);
     const normalizedBuf = validateAndNormalizeBuffer(kind, rawBuf);

@@ -6,21 +6,41 @@ const { SecurityError } = require("./security.cjs");
 const ALLOWED_OPS = new Set([
   "insert_formula",
   "draw_geometry",
+  "insert_geometry",
+  "insert_graph",
+  "insert_image",
+  "insert_interactive",
   "create_page",
   "modify_object",
   "insert_courseware",
   "export_canvas",
+  "propose_canvas_changes",
 ]);
 
 function validateOperation(op) {
   if (!op || typeof op !== "object") return null;
-  const tool = String(op.tool || op.type || "").trim();
+  let tool = String(op.tool || op.type || op.action || "").trim();
   if (!ALLOWED_OPS.has(tool)) return null;
-  const args = op.args && typeof op.args === "object" ? op.args : op;
+  if (tool === "insert_geometry") tool = "draw_geometry";
+  const args = op.args && typeof op.args === "object" ? op.args : op.payload && typeof op.payload === "object" ? op.payload : op;
+  const metaV2 = {
+    operationId:
+      typeof op.operationId === "string" && op.operationId
+        ? op.operationId
+        : "op_" + crypto.randomBytes(8).toString("hex"),
+    ...(op.taskId ? { taskId: String(op.taskId) } : {}),
+    ...(op.documentId ? { documentId: String(op.documentId) } : {}),
+    ...(op.pageId ? { pageId: String(op.pageId) } : {}),
+    ...(Number.isInteger(op.baseRevision) ? { baseRevision: op.baseRevision } : {}),
+    ...(op.expectedElementVersions && typeof op.expectedElementVersions === "object"
+      ? { expectedElementVersions: op.expectedElementVersions }
+      : {}),
+  };
   if (tool === "insert_formula") {
     const latex = String(args.latex || "").trim();
-    if (!latex || latex.length > 5000) return null;
+    if (!latex || latex.length > 20000) return null;
     return {
+      ...metaV2,
       tool,
       args: {
         latex,
@@ -34,6 +54,7 @@ function validateOperation(op) {
     const primitives = Array.isArray(args.primitives) ? args.primitives : [];
     if (!primitives.length || primitives.length > 200) return null;
     return {
+      ...metaV2,
       tool,
       args: {
         title: args.title ? String(args.title).slice(0, 80) : "几何构造",
@@ -41,8 +62,56 @@ function validateOperation(op) {
       },
     };
   }
+  if (tool === "insert_graph") {
+    const expr = String(args.expression || args.expr || args.fn || "x^2").slice(0, 400);
+    return {
+      ...metaV2,
+      tool,
+      args: {
+        expression: expr,
+        title: String(args.title || `函数图像 ${expr}`).slice(0, 80),
+        domain: Array.isArray(args.domain) ? args.domain.slice(0, 2) : [-10, 10],
+        primitives: Array.isArray(args.primitives) ? args.primitives : undefined,
+      },
+    };
+  }
+  if (tool === "insert_image") {
+    return {
+      ...metaV2,
+      tool: "insert_courseware",
+      args: {
+        title: String(args.title || "AI 图像").slice(0, 80),
+        kind: String(args.kind || "png") === "svg" ? "svg" : "png",
+        artifactId: args.artifactId ? String(args.artifactId).slice(0, 64) : undefined,
+        url: args.url ? String(args.url).slice(0, 4096) : undefined,
+        width: Number.isFinite(Number(args.width)) ? Number(args.width) : undefined,
+        height: Number.isFinite(Number(args.height)) ? Number(args.height) : undefined,
+      },
+    };
+  }
+  if (tool === "insert_interactive") {
+    const kind = ["html", "video", "geogebra", "web"].includes(args.kind)
+      ? args.kind === "geogebra"
+        ? "html"
+        : args.kind
+      : "html";
+    return {
+      ...metaV2,
+      tool: "insert_courseware",
+      args: {
+        title: String(args.title || "交互教学实验").slice(0, 80),
+        kind,
+        artifactId: args.artifactId ? String(args.artifactId).slice(0, 64) : undefined,
+        url: args.url ? String(args.url).slice(0, 4096) : undefined,
+        html: typeof args.html === "string" ? args.html.slice(0, 2 * 1024 * 1024) : undefined,
+        width: Number.isFinite(Number(args.width)) ? Number(args.width) : undefined,
+        height: Number.isFinite(Number(args.height)) ? Number(args.height) : undefined,
+      },
+    };
+  }
   if (tool === "create_page") {
     return {
+      ...metaV2,
       tool,
       args: {
         title: args.title ? String(args.title).slice(0, 80) : "AI 新增页面",
@@ -59,6 +128,7 @@ function validateOperation(op) {
     if (!targetId || targetId.length > 128) return null;
     const patch = args.patch && typeof args.patch === "object" ? args.patch : {};
     return {
+      ...metaV2,
       tool,
       args: { targetId, patch },
     };
@@ -69,6 +139,7 @@ function validateOperation(op) {
       ? args.kind
       : "html";
     return {
+      ...metaV2,
       tool,
       args: {
         title,
@@ -86,11 +157,23 @@ function validateOperation(op) {
       ? args.format
       : "png";
     return {
+      ...metaV2,
       tool,
       args: {
         format,
         saveArtifact: args.saveArtifact !== false,
       },
+    };
+  }
+  if (tool === "propose_canvas_changes") {
+    const inner = Array.isArray(args.operations) ? args.operations : [];
+    const ops = inner.map(validateOperation).filter(Boolean);
+    if (!ops.length) return null;
+    return {
+      ...metaV2,
+      tool: ops[0].tool,
+      args: ops[0].args,
+      batchOperations: ops,
     };
   }
   return null;
@@ -111,12 +194,15 @@ function extractCanvasActionBlocks(text) {
           : [parsed];
       const operations = opsRaw.map(validateOperation).filter(Boolean);
       if (operations.length) {
+        // Strip randomly generated operationIds when computing dedup hash so
+        // repeated session reads don't re-enqueue the exact same assistant reply.
+        const stablePayload = operations.map(({ operationId: _genId, ...rest }) => rest);
         blocks.push({
           summary: String(parsed?.summary || `AI 建议执行 ${operations.length} 项画布操作`).slice(0, 140),
           operations,
           hash: crypto
             .createHash("sha256")
-            .update(JSON.stringify(operations))
+            .update(JSON.stringify(stablePayload))
             .digest("hex"),
         });
       }
@@ -192,7 +278,7 @@ function composeMathPrompt({
   return sections.join("\n\n");
 }
 
-function createSessionManager({ dataDir, cli, registry, artifacts, actionQueue, onEvent }) {
+function createSessionManager({ dataDir, cli, registry, artifacts, actionQueue, taskMgr, onEvent }) {
   fs.mkdirSync(dataDir, { recursive: true });
   const sessionsFile = path.join(dataDir, "sessions.json");
   const seenActionHashes = new Set();
@@ -312,6 +398,16 @@ function createSessionManager({ dataDir, cli, registry, artifacts, actionQueue, 
       throw new SecurityError("请输入数学任务内容或选择快捷任务", 400, "EMPTY_PROMPT");
     }
     const environment = payload.environment || "local";
+    const task = taskMgr?.createTask({
+      nodeId: payload.nodeId || "local",
+      agentId,
+      roleId: mathAgent?.id || "MathText",
+      prompt: userPrompt,
+      documentId: payload.canvasContext?.documentId || "",
+      pageId: payload.canvasContext?.page?.id || "",
+      baseRevision: Number(payload.canvasContext?.baseRevision || 0),
+      status: "queued",
+    });
     const screenshotArtifact = captureContextScreenshot(payload.canvasContext, "");
     const composed = composeMathPrompt({
       userPrompt,
@@ -320,15 +416,24 @@ function createSessionManager({ dataDir, cli, registry, artifacts, actionQueue, 
       screenshotArtifact,
     });
 
-    const launchRes = await cli.launchAgent({
-      agent: agentId,
-      worktree: payload.worktree,
-      prompt: composed,
-      model: payload.model,
-      effort: payload.effort,
-      surface: "chat",
-      environment,
-    });
+    taskMgr?.transition(task?.taskId, "dispatched");
+    let launchRes;
+    try {
+      launchRes = await cli.launchAgent({
+        agent: agentId,
+        worktree: payload.worktree,
+        prompt: composed,
+        model: payload.model,
+        effort: payload.effort,
+        surface: "chat",
+        environment,
+      });
+    } catch (err) {
+      if (task?.taskId) {
+        taskMgr?.markUnknown(task.taskId, err?.message || "Agent 分发响应未知");
+      }
+      throw err;
+    }
 
     const outcome = launchRes.launch?.outcome || launchRes.outcome || {};
     const rawHandle =
@@ -344,10 +449,14 @@ function createSessionManager({ dataDir, cli, registry, artifacts, actionQueue, 
       outcome.kind === "terminal" || String(rawHandle).startsWith("term_")
         ? "terminal"
         : "chat";
+    if (task?.taskId) {
+      taskMgr?.transition(task.taskId, "running", { sessionId });
+    }
 
     const session = upsertSession({
       id: sessionId,
       orcaSessionId: sessionId,
+      taskId: task?.taskId || null,
       agentId,
       mathAgentId: mathAgent?.id || "MathText",
       kind,
@@ -369,11 +478,13 @@ function createSessionManager({ dataDir, cli, registry, artifacts, actionQueue, 
 
     onEvent?.("session:status", {
       sessionId,
+      taskId: task?.taskId || null,
       state: session.state,
     });
 
     return {
       session,
+      task: task ? taskMgr.getTask(task.taskId) : null,
       launch: launchRes,
       screenshotArtifactId: screenshotArtifact?.id || null,
     };
@@ -400,6 +511,25 @@ function createSessionManager({ dataDir, cli, registry, artifacts, actionQueue, 
             : waitRes.exitCode === 2
               ? "timed_out"
               : "error";
+
+      const curSession = loadSessions().find(
+        (r) => cli.helpers.bareSessionId(r.id) === cli.helpers.bareSessionId(sessionId),
+      );
+      if (curSession?.taskId && taskMgr) {
+        if (finalState === "waiting_confirm") {
+          taskMgr.transition(curSession.taskId, "waiting_approval", {
+            operations: newBatches.flatMap((b) => b.operations || []),
+          });
+        } else if (finalState === "timed_out") {
+          taskMgr.markUnknown(curSession.taskId, "等待 Agent 响应超时，请核实后再试，切勿重复发送");
+        } else if (finalState === "error") {
+          taskMgr.transition(curSession.taskId, "failed", {
+            error: waitRes.error?.message || "Agent 执行失败",
+          });
+        } else {
+          taskMgr.transition(curSession.taskId, "succeeded");
+        }
+      }
 
       upsertSession({
         id: sessionId,
@@ -451,11 +581,14 @@ function createSessionManager({ dataDir, cli, registry, artifacts, actionQueue, 
         })
       : userPrompt;
 
-    const sendRes = await cli.sendAgent(sessionId, composed, {
-      now: Boolean(payload.now),
-      retryRequestId: payload.retryRequestId,
-      environment,
-    });
+    const sendRes =
+      existing?.kind === "terminal" && typeof cli.sendOrchestration === "function"
+        ? await cli.sendOrchestration(sessionId, composed)
+        : await cli.sendAgent(sessionId, composed, {
+            now: Boolean(payload.now),
+            retryRequestId: payload.retryRequestId,
+            environment,
+          });
     const requestId = sendRes.requestId || sendRes.id || null;
 
     const prevLocal = existing?.localMessages || [];

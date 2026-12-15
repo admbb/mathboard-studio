@@ -1,7 +1,11 @@
 import { formula } from "../a4/formula";
 import { makeShapeElement, makeTextElement } from "../a4/shapes";
 import { uid } from "../notebook/model";
-import type { CanvasOperation } from "./context";
+import { getV2Db } from "../core/db";
+import { createRevision } from "../core/history";
+import { genId, ConflictRecord } from "../core/schemas";
+import { patchStatusMeta, setSaveSyncStatus } from "../core/status";
+import type { CanvasAdapter, CanvasOperation } from "./context";
 
 function esc(s: string): string {
   return String(s ?? "")
@@ -342,12 +346,31 @@ export function buildOperationPreview(op: CanvasOperation): OperationPreview {
       ...(previewSvg ? { previewSvg } : {}),
     };
   }
-  if (op.tool === "draw_geometry") {
+  if (op.tool === "draw_geometry" || op.tool === "insert_geometry") {
     const primitives = Array.isArray(op.args?.primitives) ? op.args.primitives : [];
     return {
       title: `绘制几何图 · ${op.args?.title || "几何构造"}`,
       detail: `共 ${primitives.length} 个几何图元`,
       previewSvg: renderGeometryPreviewSvg(primitives, op.args?.title || "几何构造"),
+    };
+  }
+  if (op.tool === "insert_graph") {
+    const expr = String(op.args?.expression || "x^2");
+    return {
+      title: `函数图像 · ${op.args?.title || expr}`,
+      detail: `表达式: ${expr}`,
+    };
+  }
+  if (op.tool === "insert_image") {
+    return {
+      title: `插入图像 · ${op.args?.title || "AI 图像"}`,
+      detail: op.args?.artifactId ? `产物 ${op.args.artifactId}` : op.args?.url || "图片",
+    };
+  }
+  if (op.tool === "insert_interactive") {
+    return {
+      title: `插入交互实验 · ${op.args?.title || "交互对象"}`,
+      detail: op.args?.kind || "html",
     };
   }
   if (op.tool === "create_page") {
@@ -374,4 +397,157 @@ export function buildOperationPreview(op: CanvasOperation): OperationPreview {
     title: `导出画布 (${op.args?.format || "png"})`,
     detail: op.args?.saveArtifact === false ? "仅生成预览" : "导出并保存为 Orca 产物",
   };
+}
+
+export async function guardAndBeginAiBatch(
+  ops: CanvasOperation[],
+  adapter: CanvasAdapter,
+): Promise<{
+  ok: boolean;
+  idempotentSkip?: boolean;
+  code?: "ELEMENT_LOCKED" | "CONFLICT_HUMAN_EDIT";
+  error?: string;
+  conflict?: ConflictRecord;
+  documentId: string;
+  pageId: string;
+}> {
+  const db = getV2Db();
+  const pageInfo = adapter.getPageInfo();
+  const documentId =
+    ops[0]?.documentId ||
+    pageInfo.documentId ||
+    (adapter.mode === "infinite" ? "infinite-board-main" : pageInfo.id || "a4-doc");
+  const pageId = ops[0]?.pageId || pageInfo.id || "default";
+
+  // 1. Check idempotency across all operationIds
+  const opIds = (ops || [])
+    .map((o) => o?.operationId)
+    .filter((id): id is string => typeof id === "string" && id.length >= 4);
+  if (opIds.length > 0) {
+    let allApplied = true;
+    for (const opId of opIds) {
+      const existing = await db.get("operations", opId);
+      if (!existing) {
+        allApplied = false;
+        break;
+      }
+    }
+    if (allApplied) {
+      return {
+        ok: true,
+        idempotentSkip: true,
+        documentId,
+        pageId,
+      };
+    }
+  }
+
+  // 2. Verify locked elements & expectedElementVersions (AI vs human conflict)
+  const elements = adapter.getElements() || [];
+  const byId = new Map(elements.map((e: any) => [e.id, e]));
+  for (const op of ops || []) {
+    const targetId = op?.args?.targetId;
+    if (targetId) {
+      const cur = byId.get(targetId);
+      if (cur?.locked) {
+        return {
+          ok: false,
+          code: "ELEMENT_LOCKED",
+          error: `对象 ${targetId} 已锁定，禁止 AI 覆盖`,
+          documentId,
+          pageId,
+        };
+      }
+    }
+    const verMap = op?.expectedElementVersions || {};
+    for (const [eid, expectedVer] of Object.entries(verMap)) {
+      const cur = byId.get(eid);
+      const curVer = cur ? Number(cur.version || 1) : -1;
+      if (cur && curVer > expectedVer) {
+        const conflict: ConflictRecord = {
+          id: genId("cfl"),
+          documentId,
+          pageId,
+          elementId: eid,
+          scenario: "F",
+          status: "open",
+          description: `教师已在本地更新对象 ${eid} (v${curVer} > AI 基准 v${expectedVer})，已拦截 AI 覆盖`,
+          localVersion: cur,
+          remoteVersion: op,
+          baseVersion: { expectedVer },
+          createdAt: Date.now(),
+        };
+        await db.put("conflicts", conflict);
+        const openConflicts = (await db.getAll<ConflictRecord>("conflicts")).filter(
+          (c) => c.status === "open",
+        );
+        setSaveSyncStatus("conflict", { conflictCount: openConflicts.length });
+        return {
+          ok: false,
+          code: "CONFLICT_HUMAN_EDIT",
+          error: conflict.description,
+          conflict,
+          documentId,
+          pageId,
+        };
+      }
+    }
+  }
+
+  // 3. Create pre-AI snapshot revision
+  await createRevision(db, {
+    documentId,
+    trigger: "pre-ai",
+    actor: "ai",
+    summary: `AI 批量操作 (${ops.length} 项) 执行前`,
+    snapshot: {
+      documentId,
+      pageId,
+      mode: adapter.mode,
+      elements,
+    },
+  });
+
+  return { ok: true, documentId, pageId };
+}
+
+export async function recordAiBatchApplied(
+  ops: CanvasOperation[],
+  adapter: CanvasAdapter,
+  ctxMeta: { documentId: string; pageId: string; summary: string },
+): Promise<void> {
+  const db = getV2Db();
+  const now = Date.now();
+  const baseRev = adapter.getDocumentRevision ? adapter.getDocumentRevision() : 1;
+
+  for (const op of ops || []) {
+    const opId = op?.operationId || genId("aiop");
+    await db.put("operations", {
+      schemaVersion: 2,
+      operationId: opId,
+      taskId: op?.taskId,
+      documentId: ctxMeta.documentId,
+      pageId: ctxMeta.pageId,
+      baseRevision: baseRev,
+      action: op?.tool || "batch",
+      payload: op?.args || {},
+      source: "ai",
+      createdAt: now,
+      appliedAt: now,
+    });
+  }
+
+  await createRevision(db, {
+    documentId: ctxMeta.documentId,
+    trigger: "post-ai",
+    actor: "ai",
+    summary: `AI 操作完成：${ctxMeta.summary}`,
+    snapshot: {
+      documentId: ctxMeta.documentId,
+      pageId: ctxMeta.pageId,
+      mode: adapter.mode,
+      elements: adapter.getElements(),
+    },
+  });
+  patchStatusMeta({ state: "saved_local" });
 }

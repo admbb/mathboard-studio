@@ -14,6 +14,7 @@ import {
   Plus,
   Copy,
   Eye,
+  Ban,
 } from "lucide-react";
 import {
   OrcaBridgeClient,
@@ -26,7 +27,13 @@ import {
   type CanvasAdapter,
   type CanvasContextSnapshot,
 } from "./context";
-import { buildOperationPreview, renderFormulaPreviewSvg } from "./actions";
+import {
+  buildOperationPreview,
+  renderFormulaPreviewSvg,
+  guardAndBeginAiBatch,
+  recordAiBatchApplied,
+} from "./actions";
+import { getV2Db } from "../core/db";
 import "./workspace.css";
 
 interface Props {
@@ -35,9 +42,23 @@ interface Props {
   adapter: CanvasAdapter;
   isDark?: boolean;
   initialBridgeUrl?: string;
+  dock?: "right" | "left" | "split";
+  onDockChange?: (dock: "right" | "left" | "split") => void;
 }
 
-type TabId = "chat" | "actions" | "artifacts" | "network";
+type TabId = "chat" | "actions" | "tasks" | "artifacts" | "network";
+
+const TASK_STATUS_LABEL: Record<string, string> = {
+  created: "已创建",
+  queued: "排队中",
+  dispatched: "已下发",
+  running: "运行中",
+  waiting_approval: "待确认",
+  succeeded: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+  unknown: "状态未知",
+};
 
 function sanitizeDisplayText(text: string): string {
   return String(text || "").replace(/```excalidraw-actions[\s\S]*?```/gi, "\n[已生成画布预览操作]").trim();
@@ -48,6 +69,8 @@ export default function WorkspacePanel({
   onClose,
   adapter,
   initialBridgeUrl,
+  dock = "right",
+  onDockChange,
 }: Props) {
   const clientRef = useRef<OrcaBridgeClient | null>(null);
   if (!clientRef.current) {
@@ -86,7 +109,19 @@ export default function WorkspacePanel({
 
   const [includeContext, setIncludeContext] = useState(true);
   const [includeScreenshot, setIncludeScreenshot] = useState(false);
+  const [ctxScope, setCtxScope] = useState<"selection" | "page">("selection");
+  const [excludedCtxIds, setExcludedCtxIds] = useState<string[]>([]);
   const [contextPreview, setContextPreview] = useState<CanvasContextSnapshot | null>(null);
+
+  const [tasks, setTasks] = useState<any[]>([]);
+  const [auditEntries, setAuditEntries] = useState<any[]>([]);
+  const [nodes, setNodes] = useState<any[]>([]);
+  const [providers, setProviders] = useState<any[]>([]);
+  const [showAddNode, setShowAddNode] = useState(false);
+  const [nodeName, setNodeName] = useState("");
+  const [nodeUrl, setNodeUrl] = useState("https://");
+  const [nodeTransport, setNodeTransport] = useState("lan");
+  const [nodeToken, setNodeToken] = useState("");
 
   const [promptInput, setPromptInput] = useState("");
   const [pendingActions, setPendingActions] = useState<any[]>([]);
@@ -126,10 +161,68 @@ export default function WorkspacePanel({
     [mathAgents, selectedMathAgentId],
   );
 
-  async function syncCanvasSnapshot(withShot = false) {
+  async function mirrorTasksToIdb(rows: any[]) {
+    try {
+      const db = getV2Db();
+      for (const t of rows || []) {
+        if (!t?.taskId) continue;
+        await db.put("agentTasks", {
+          taskId: String(t.taskId),
+          sessionId: t.sessionId,
+          nodeId: String(t.nodeId || "local"),
+          agentId: String(t.agentId || "codex"),
+          roleId: t.mathAgentId || t.roleId,
+          status: t.status || "created",
+          prompt: t.prompt,
+          contextSummary: t.contextSummary,
+          documentId: t.documentId,
+          pageId: t.pageId,
+          baseRevision: t.baseRevision,
+          error: t.error,
+          createdAt: Number(t.createdAt || Date.now()),
+          updatedAt: Number(t.updatedAt || Date.now()),
+        });
+      }
+    } catch {}
+  }
+
+  async function refreshTasksAndAudit() {
+    if (isolated) return;
+    const [taskRes, auditRes] = await Promise.all([
+      client.listTasks().catch(() => null),
+      client.listAudit(50).catch(() => null),
+    ]);
+    if (Array.isArray(taskRes?.tasks)) {
+      setTasks(taskRes.tasks);
+      mirrorTasksToIdb(taskRes.tasks);
+    }
+    if (Array.isArray(auditRes?.entries)) {
+      setAuditEntries(auditRes.entries);
+    }
+  }
+
+  async function refreshNodesAndProviders() {
+    if (isolated) return;
+    const [nodeRes, provRes] = await Promise.all([
+      client.listNodes().catch(() => null),
+      client.listProviders().catch(() => null),
+    ]);
+    if (Array.isArray(nodeRes?.nodes)) setNodes(nodeRes.nodes);
+    if (Array.isArray(provRes?.providers)) setProviders(provRes.providers);
+  }
+
+  async function syncCanvasSnapshot(
+    withShot = false,
+    scopeOverride = ctxScope,
+    excludedOverride = excludedCtxIds,
+  ) {
     if (isolated) return null;
     try {
-      const ctx = await captureCanvasContext(adapter, { includeScreenshot: withShot });
+      const ctx = await captureCanvasContext(adapter, {
+        includeScreenshot: withShot,
+        scope: scopeOverride,
+        excludedIds: excludedOverride,
+      });
       setContextPreview(ctx);
       if (connected && client.hasToken()) {
         await client.syncCanvasContext({ ...ctx, sessionId: activeSessionId }).catch(() => {});
@@ -227,6 +320,8 @@ export default function WorkspacePanel({
       if (toolsRes?.tools) setMcpTools(toolsRes.tools);
       if (cfgRes?.stdioConfig) setMcpConfig(cfgRes.stdioConfig);
       await refreshActionsAndArtifacts();
+      await refreshTasksAndAudit();
+      await refreshNodesAndProviders();
       await syncCanvasSnapshot(false);
     } catch (err: any) {
       if (err?.status === 401 || err?.code === "UNAUTHORIZED") {
@@ -241,6 +336,18 @@ export default function WorkspacePanel({
 
   useEffect(() => {
     if (!open || isolated) return;
+    getV2Db()
+      .getAll<any>("agentTasks")
+      .then((cached) => {
+        if (cached?.length) {
+          setTasks((prev) =>
+            prev.length
+              ? prev
+              : [...cached].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)),
+          );
+        }
+      })
+      .catch(() => {});
     bootstrap();
     let offSse: (() => void) | null = null;
     let alive = true;
@@ -251,6 +358,13 @@ export default function WorkspacePanel({
         if (!alive) return;
         if (ev === "action:pending" || ev === "action:updated" || ev === "artifact:added") {
           refreshActionsAndArtifacts();
+        }
+        if (ev === "task:updated") {
+          const taskObj = payload?.task || (payload?.taskId ? payload : null);
+          if (taskObj?.taskId) {
+            mirrorTasksToIdb([taskObj]);
+          }
+          refreshTasksAndAudit();
         }
         if (ev === "session:status" && payload?.sessionId) {
           const curSid = activeSessionRef.current;
@@ -298,7 +412,11 @@ export default function WorkspacePanel({
     setStatusMsg("正在向 Orca Agent 发送任务…");
     try {
       const ctx = includeContext
-        ? await captureCanvasContext(adapter, { includeScreenshot: includeScreenshot })
+        ? await captureCanvasContext(adapter, {
+            includeScreenshot: includeScreenshot,
+            scope: ctxScope,
+            excludedIds: excludedCtxIds,
+          })
         : null;
       if (ctx) {
         setContextPreview(ctx);
@@ -338,6 +456,7 @@ export default function WorkspacePanel({
         setSessionState("working");
         await loadSession(activeSessionId);
       }
+      refreshTasksAndAudit();
       setStatusMsg("");
     } catch (err: any) {
       setErrMsg(err?.message || "发送任务失败");
@@ -351,15 +470,34 @@ export default function WorkspacePanel({
     setBusy(true);
     setErrMsg("");
     try {
+      const ops = batch.operations || [];
+      const guard = await guardAndBeginAiBatch(ops, adapter);
+      if (!guard.ok) {
+        setErrMsg(guard.error || "画布冲突或对象已锁定，已阻止应用");
+        return;
+      }
+      if (guard.idempotentSkip) {
+        await client.decideAction(batch.id, "applied", "idempotent-skip");
+        setStatusMsg("该批操作已幂等应用过，已跳过重复执行");
+        await refreshActionsAndArtifacts();
+        await refreshTasksAndAudit();
+        return;
+      }
       const rollback = await adapter.applyOperations(
-        batch.operations || [],
+        ops,
         (id) => client.fetchArtifactBlob(id),
         (p) => client.uploadExportResult({ ...p, sessionId: activeSessionId }),
       );
+      await recordAiBatchApplied(ops, adapter, {
+        documentId: guard.documentId,
+        pageId: guard.pageId,
+        summary: batch.summary || rollback.description,
+      }).catch(() => {});
       await client.decideAction(batch.id, "applied");
       setLastRollback({ batchId: batch.id, rollback });
       setStatusMsg(`已应用：${rollback.description}`);
       await refreshActionsAndArtifacts();
+      await refreshTasksAndAudit();
       await syncCanvasSnapshot(false);
     } catch (err: any) {
       setErrMsg(err?.message || "应用画布操作失败");
@@ -409,6 +547,9 @@ export default function WorkspacePanel({
           svg = renderFormulaPreviewSvg(text).svg;
         } catch {}
         setPreviewArtifact({ entry, text, svg });
+      } else if (["markdown", "excalidraw", "mathjson"].includes(entry.type)) {
+        const text = (await blob.text()).slice(0, 12000);
+        setPreviewArtifact({ entry, text });
       } else {
         const url = URL.createObjectURL(blob);
         setPreviewArtifact({ entry, url });
@@ -458,13 +599,22 @@ export default function WorkspacePanel({
   function handleUploadLocalArtifact() {
     const picker = document.createElement("input");
     picker.type = "file";
-    picker.accept = ".png,.svg,.html,.htm,.pdf,.mp4,.tex,image/png,image/svg+xml,text/html,application/pdf,video/mp4";
+    picker.accept =
+      ".png,.svg,.html,.htm,.pdf,.mp4,.tex,.ggb,.excalidraw,.md,.json,image/png,image/svg+xml,text/html,application/pdf,video/mp4,application/json,text/markdown";
     picker.onchange = async () => {
       const f = picker.files?.[0];
       if (!f) return;
       try {
         const ext = f.name.split(".").pop()?.toLowerCase() || "";
-        const type = ext === "tex" ? "latex" : ext === "htm" ? "html" : ext;
+        const extMap: Record<string, string> = {
+          tex: "latex",
+          htm: "html",
+          ggb: "geogebra",
+          excalidraw: "excalidraw",
+          md: "markdown",
+          json: "mathjson",
+        };
+        const type = extMap[ext] || ext;
         const buf = new Uint8Array(await f.arrayBuffer());
         let binary = "";
         for (let i = 0; i < buf.length; i += 8192) {
@@ -507,6 +657,26 @@ export default function WorkspacePanel({
           )}
         </div>
         <div className="orca-row">
+          {onDockChange && (
+            <div className="orca-dock-group" role="group" aria-label="AI 面板停靠位置">
+              {(
+                [
+                  ["left", "左"],
+                  ["split", "分屏"],
+                  ["right", "右"],
+                ] as const
+              ).map(([pos, label]) => (
+                <button
+                  key={pos}
+                  type="button"
+                  aria-pressed={dock === pos}
+                  onClick={() => onDockChange(pos)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           {!isolated && (
             <button
               type="button"
@@ -555,9 +725,23 @@ export default function WorkspacePanel({
               type="button"
               role="tab"
               aria-selected={tab === "actions"}
-              onClick={() => setTab("actions")}
+              onClick={() => {
+                setTab("actions");
+                refreshActionsAndArtifacts();
+              }}
             >
               待确认{pendingActions.length ? `(${pendingActions.length})` : ""}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "tasks"}
+              onClick={() => {
+                setTab("tasks");
+                refreshTasksAndAudit();
+              }}
+            >
+              任务{tasks.length ? `(${tasks.length})` : ""}
             </button>
             <button
               type="button"
@@ -571,7 +755,10 @@ export default function WorkspacePanel({
               type="button"
               role="tab"
               aria-selected={tab === "network"}
-              onClick={() => setTab("network")}
+              onClick={() => {
+                setTab("network");
+                refreshNodesAndProviders();
+              }}
             >
               连接/MCP
             </button>
@@ -665,6 +852,58 @@ export default function WorkspacePanel({
 
                   {showRegisterAgent && (
                     <div className="orca-card" style={{ background: "transparent" }}>
+                      <div className="orca-row between">
+                        <strong style={{ fontSize: 12 }}>自定义教学 Agent / 预设迁移</strong>
+                        <div className="orca-row">
+                          <button
+                            type="button"
+                            className="orca-btn"
+                            onClick={async () => {
+                              try {
+                                const res = await client.exportMathAgents(false);
+                                const url = URL.createObjectURL(
+                                  new Blob([res.json || "[]"], { type: "application/json" }),
+                                );
+                                const a = document.createElement("a");
+                                a.href = url;
+                                a.download = "math-agents.json";
+                                a.click();
+                                URL.revokeObjectURL(url);
+                                setStatusMsg("已导出教学 Agent 预设 JSON");
+                              } catch (err: any) {
+                                setErrMsg(err?.message || "导出预设失败");
+                              }
+                            }}
+                          >
+                            导出 JSON
+                          </button>
+                          <button
+                            type="button"
+                            className="orca-btn"
+                            onClick={() => {
+                              const picker = document.createElement("input");
+                              picker.type = "file";
+                              picker.accept = ".json,application/json";
+                              picker.onchange = async () => {
+                                const f = picker.files?.[0];
+                                if (!f) return;
+                                try {
+                                  const text = await f.text();
+                                  const imp = await client.importMathAgents(text);
+                                  const res = await client.listMathAgents();
+                                  if (res?.agents?.length) setMathAgents(res.agents);
+                                  setStatusMsg(`已导入 ${imp?.imported || 0} 个教学 Agent`);
+                                } catch (err: any) {
+                                  setErrMsg(err?.message || "导入预设失败");
+                                }
+                              };
+                              picker.click();
+                            }}
+                          >
+                            导入 JSON
+                          </button>
+                        </div>
+                      </div>
                       <input
                         type="text"
                         placeholder="Agent ID（如 MathGeoCustom）"
@@ -746,11 +985,19 @@ export default function WorkspacePanel({
                           loadModels(e.target.value);
                         }}
                       >
-                        {orcaAgents.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name} {a.authReady ? "●" : ""}
-                          </option>
-                        ))}
+                        {orcaAgents.map((a) => {
+                          const kindLabel =
+                            a.agentType === "terminal_cli"
+                              ? "终端CLI"
+                              : a.agentType === "paired_remote"
+                                ? "远端"
+                                : "对话";
+                          return (
+                            <option key={a.id} value={a.id}>
+                              {a.name} [{kindLabel}] {a.authReady ? "●" : ""}
+                            </option>
+                          );
+                        })}
                         {!orcaAgents.length && <option value="codex">Codex</option>}
                       </select>
                     </div>
@@ -835,34 +1082,112 @@ export default function WorkspacePanel({
                   </div>
                 )}
 
-                <div className="orca-row between" style={{ fontSize: 11.5 }}>
-                  <div className="orca-row">
-                    <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                      <input
-                        type="checkbox"
-                        checked={includeContext}
-                        onChange={(e) => setIncludeContext(e.target.checked)}
-                      />
-                      附带画布上下文
-                    </label>
-                    <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                      <input
-                        type="checkbox"
-                        checked={includeScreenshot}
-                        onChange={(e) => setIncludeScreenshot(e.target.checked)}
-                      />
-                      页面截图
-                    </label>
+                <div style={{ display: "grid", gap: 6, fontSize: 11.5 }}>
+                  <div className="orca-row between">
+                    <div className="orca-row">
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <input
+                          type="checkbox"
+                          checked={includeContext}
+                          onChange={(e) => setIncludeContext(e.target.checked)}
+                        />
+                        附带画布上下文
+                      </label>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <input
+                          type="checkbox"
+                          checked={includeScreenshot}
+                          onChange={(e) => setIncludeScreenshot(e.target.checked)}
+                        />
+                        页面截图
+                      </label>
+                    </div>
+                    <div className="orca-dock-group" role="group" aria-label="上下文范围">
+                      <button
+                        type="button"
+                        aria-pressed={ctxScope === "selection"}
+                        onClick={() => {
+                          setCtxScope("selection");
+                          syncCanvasSnapshot(includeScreenshot, "selection", excludedCtxIds);
+                        }}
+                      >
+                        选区优先
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={ctxScope === "page"}
+                        onClick={() => {
+                          setCtxScope("page");
+                          syncCanvasSnapshot(includeScreenshot, "page", excludedCtxIds);
+                        }}
+                      >
+                        整页
+                      </button>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    className="orca-icon-btn"
-                    onClick={() => syncCanvasSnapshot(includeScreenshot)}
-                  >
-                    {contextPreview
-                      ? `${contextPreview.formulas.length}公式·${contextPreview.inkCount}笔迹`
-                      : "同步画布"}
-                  </button>
+                  <div className="orca-row between">
+                    <button
+                      type="button"
+                      className="orca-icon-btn"
+                      onClick={() => syncCanvasSnapshot(includeScreenshot)}
+                    >
+                      {contextPreview
+                        ? `${contextPreview.scope === "selection" && contextPreview.selection.length ? "选区" : "本页"}·${contextPreview.formulas.length}公式·${contextPreview.inkCount}笔迹`
+                        : "同步画布"}
+                    </button>
+                    {excludedCtxIds.length > 0 && (
+                      <button
+                        type="button"
+                        className="orca-btn"
+                        onClick={() => {
+                          setExcludedCtxIds([]);
+                          syncCanvasSnapshot(includeScreenshot, ctxScope, []);
+                        }}
+                      >
+                        恢复排除项({excludedCtxIds.length})
+                      </button>
+                    )}
+                  </div>
+                  {includeContext && contextPreview && (
+                    <div className="orca-ctx-chips" aria-label="已附带上下文元素">
+                      {[
+                        ...contextPreview.selection.map((s) => ({
+                          id: s.id,
+                          label: s.latex ? `选中公式: ${s.latex.slice(0, 18)}` : `选中 ${s.kind}`,
+                        })),
+                        ...contextPreview.formulas
+                          .filter((f) => !contextPreview.selection.some((s) => s.id === f.id))
+                          .map((f) => ({
+                            id: f.id,
+                            label: `公式: ${f.latex.slice(0, 18)}`,
+                          })),
+                        ...contextPreview.texts
+                          .filter((t) => !contextPreview.selection.some((s) => s.id === t.id))
+                          .map((t) => ({
+                            id: t.id,
+                            label: `文本: ${t.text.slice(0, 14)}`,
+                          })),
+                      ]
+                        .slice(0, 12)
+                        .map((chip) => (
+                          <span key={chip.id} className="orca-ctx-chip">
+                            <span>{chip.label}</span>
+                            <button
+                              type="button"
+                              aria-label={`移除上下文 ${chip.id}`}
+                              title="从本次发送上下文中移除"
+                              onClick={() => {
+                                const next = [...excludedCtxIds, chip.id];
+                                setExcludedCtxIds(next);
+                                syncCanvasSnapshot(includeScreenshot, ctxScope, next);
+                              }}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="orca-chat-log" aria-live="polite">
@@ -1056,6 +1381,89 @@ export default function WorkspacePanel({
             </div>
           )}
 
+          {tab === "tasks" && (
+            <div className="orca-ws-body">
+              <div className="orca-row between">
+                <strong>Orca 任务队列 ({tasks.length})</strong>
+                <button
+                  type="button"
+                  className="orca-btn"
+                  onClick={refreshTasksAndAudit}
+                >
+                  <RefreshCw size={13} /> 刷新
+                </button>
+              </div>
+              {tasks.length === 0 ? (
+                <div className="orca-card">暂无持久化的 Agent 任务记录。</div>
+              ) : (
+                tasks.map((t) => {
+                  const st = String(t.status || "created");
+                  const isTerminal = ["succeeded", "failed", "cancelled"].includes(st);
+                  const badgeCls =
+                    st === "succeeded"
+                      ? "ok"
+                      : st === "failed" || st === "cancelled"
+                        ? "err"
+                        : "warn";
+                  return (
+                    <div key={t.taskId} className="orca-task-row">
+                      <div className="orca-row between">
+                        <strong>{t.mathAgentId || t.roleId || t.agentId || "Agent"}</strong>
+                        <span className={`orca-badge ${badgeCls}`}>
+                          {TASK_STATUS_LABEL[st] || st}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 11, color: "var(--mute, #5e6f87)" }}>
+                        节点 {t.nodeId || "local"} · {t.agentId} · {t.taskId}
+                      </div>
+                      {t.prompt && (
+                        <div style={{ wordBreak: "break-word" }}>
+                          {String(t.prompt).slice(0, 140)}
+                        </div>
+                      )}
+                      {t.error && (
+                        <div style={{ color: "#c23b3b", fontSize: 11 }}>{t.error}</div>
+                      )}
+                      {!isTerminal && (
+                        <div className="orca-row">
+                          <button
+                            type="button"
+                            className="orca-btn danger"
+                            onClick={async () => {
+                              await client.cancelTask(t.taskId, "用户手动取消").catch(() => {});
+                              await refreshTasksAndAudit();
+                            }}
+                          >
+                            <Ban size={12} /> 取消任务
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+
+              <div className="orca-row between" style={{ marginTop: 6 }}>
+                <strong>Bridge 审计日志 ({auditEntries.length})</strong>
+              </div>
+              {auditEntries.slice(0, 20).map((entry, idx) => (
+                <div key={entry.id || idx} className="orca-audit-item">
+                  <div className="orca-row between">
+                    <strong>{entry.type}</strong>
+                    <span style={{ fontSize: 10.5, color: "var(--mute, #5e6f87)" }}>
+                      {entry.ts ? new Date(entry.ts).toLocaleTimeString() : ""}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11, opacity: 0.85, wordBreak: "break-all" }}>
+                    {[entry.taskId, entry.status, entry.nodeId, entry.summary]
+                      .filter(Boolean)
+                      .join(" · ") || JSON.stringify(entry)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {tab === "artifacts" && (
             <div className="orca-ws-body">
               <div className="orca-row between">
@@ -1123,6 +1531,14 @@ export default function WorkspacePanel({
                       <pre className="orca-code">{previewArtifact.text}</pre>
                     </>
                   )}
+                  {["markdown", "excalidraw", "mathjson"].includes(previewArtifact.entry.type) && (
+                    <pre className="orca-code">{previewArtifact.text}</pre>
+                  )}
+                  {previewArtifact.entry.type === "geogebra" && (
+                    <span style={{ fontSize: 12 }}>
+                      GeoGebra 课件 (.ggb, {Math.ceil((previewArtifact.entry.bytes || 0) / 1024)} KB) — 可下载或通过 GeoGebra 面板导入。
+                    </span>
+                  )}
                   {previewArtifact.entry.type === "pdf" && (
                     <span style={{ fontSize: 12 }}>
                       PDF 文件 ({Math.ceil((previewArtifact.entry.bytes || 0) / 1024)} KB) — 点击下方「导入画布」后经确认即可转为笔记页。
@@ -1175,6 +1591,171 @@ export default function WorkspacePanel({
 
           {tab === "network" && (
             <div className="orca-ws-body">
+              <div className="orca-card">
+                <div className="orca-row between">
+                  <strong>Multi-Node · 多 Orca 主机 ({nodes.length})</strong>
+                  <button
+                    type="button"
+                    className="orca-btn"
+                    onClick={() => setShowAddNode((v) => !v)}
+                  >
+                    <Plus size={13} /> 添加主机
+                  </button>
+                </div>
+                {showAddNode && (
+                  <div style={{ display: "grid", gap: 6, marginTop: 6 }}>
+                    <input
+                      type="text"
+                      placeholder="主机名称（如 实验室台式机）"
+                      aria-label="新 Orca 主机名称"
+                      value={nodeName}
+                      onChange={(e) => setNodeName(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      placeholder="Bridge URL（如 https://mac-studio.ts.net:5447）"
+                      aria-label="新 Orca 主机地址"
+                      value={nodeUrl}
+                      onChange={(e) => setNodeUrl(e.target.value)}
+                    />
+                    <div className="orca-row">
+                      <select
+                        aria-label="主机传输方式"
+                        value={nodeTransport}
+                        onChange={(e) => setNodeTransport(e.target.value)}
+                      >
+                        <option value="lan">局域网 LAN</option>
+                        <option value="tailscale">Tailscale</option>
+                        <option value="remote-https">远程 HTTPS</option>
+                      </select>
+                      <input
+                        type="password"
+                        placeholder="远端 Token（可选）"
+                        aria-label="远端主机 Token"
+                        value={nodeToken}
+                        onChange={(e) => setNodeToken(e.target.value)}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="orca-btn primary"
+                      onClick={async () => {
+                        try {
+                          const res = await client.upsertNode({
+                            name: nodeName.trim() || "远端主机",
+                            hostUrl: nodeUrl.trim(),
+                            transport: nodeTransport,
+                            token: nodeToken.trim() || undefined,
+                          });
+                          if (res?.node?.id) {
+                            await client.probeNode(res.node.id).catch(() => {});
+                          }
+                          setShowAddNode(false);
+                          setNodeName("");
+                          setNodeToken("");
+                          await refreshNodesAndProviders();
+                        } catch (err: any) {
+                          setErrMsg(err?.message || "添加主机失败");
+                        }
+                      }}
+                    >
+                      保存并探测主机
+                    </button>
+                  </div>
+                )}
+                {nodes.map((n) => (
+                  <div key={n.id} className="orca-task-row">
+                    <div className="orca-row between">
+                      <strong>
+                        {n.name} {n.active ? "★ 当前" : ""}
+                      </strong>
+                      <span
+                        className={`orca-badge ${
+                          n.status === "online"
+                            ? "ok"
+                            : n.status === "offline"
+                              ? "err"
+                              : "warn"
+                        }`}
+                      >
+                        {n.status === "online"
+                          ? "在线"
+                          : n.status === "offline"
+                            ? "离线"
+                            : "未探测"}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11, color: "var(--mute, #5e6f87)" }}>
+                      {n.hostUrl} · {n.transport}
+                      {n.orcaVersion ? ` · Orca ${n.orcaVersion}` : ""}
+                      {n.lastError ? ` · ${n.lastError}` : ""}
+                    </div>
+                    <div className="orca-row">
+                      {!n.active && (
+                        <button
+                          type="button"
+                          className="orca-btn"
+                          onClick={async () => {
+                            await client.activateNode(n.id);
+                            await refreshNodesAndProviders();
+                          }}
+                        >
+                          设为当前
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="orca-btn"
+                        onClick={async () => {
+                          await client.probeNode(n.id);
+                          await refreshNodesAndProviders();
+                        }}
+                      >
+                        探测
+                      </button>
+                      {!n.builtin && n.id !== "local" && (
+                        <button
+                          type="button"
+                          className="orca-icon-btn"
+                          aria-label={`删除主机 ${n.name}`}
+                          onClick={async () => {
+                            await client.deleteNode(n.id);
+                            await refreshNodesAndProviders();
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {providers.length > 0 && (
+                <div className="orca-card">
+                  <strong>Agent Providers ({providers.length})</strong>
+                  {providers.map((p) => {
+                    const isReady = p.status === "online" || p.status === "configured";
+                    return (
+                      <div key={p.id} className="orca-row between" style={{ fontSize: 12 }}>
+                        <span>
+                          <strong>{p.name}</strong> ({p.kind})
+                        </span>
+                        <span className={`orca-badge ${isReady ? "ok" : "warn"}`}>
+                          {p.status === "online"
+                            ? "在线"
+                            : p.status === "configured"
+                              ? "已配置"
+                              : p.status === "degraded"
+                                ? "降级"
+                                : "未配置"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               <div className="orca-card">
                 <strong>Network Adapter · Bridge 连接模式</strong>
                 <div className="orca-field">

@@ -125,7 +125,22 @@ const WHITELIST_PATTERNS = [
   ["environment", "list"],
   ["search"],
   ["artifacts", "list"],
+  ["orchestration", "send"],
+  ["orchestration", "status"],
 ];
+
+function classifyAgentType(item = {}) {
+  const id = String(item.id || item.agentId || "").toLowerCase();
+  const kind = String(item.kind || item.surface || "").toLowerCase();
+  if (kind.includes("bot") || id.endsWith("-bot") || id === "bot") return "bot";
+  if (item.remote || item.paired || String(item.environment || "").startsWith("relayed-")) {
+    return "paired_remote";
+  }
+  if (kind.includes("terminal") || ["copilot"].includes(id)) {
+    return "terminal_cli";
+  }
+  return "structured_chat";
+}
 
 function validateCommandArgs(args) {
   if (!Array.isArray(args) || args.length === 0) {
@@ -249,6 +264,7 @@ function createOrcaCli(opts = {}) {
         environmentList: false,
         search: false,
         artifactsList: false,
+        orchestration: false,
       },
       runtimeCapabilitiesCount: 0,
       remoteEnvironments: [],
@@ -302,6 +318,7 @@ function createOrcaCli(opts = {}) {
     out.commands.mcpList = out.available;
     out.commands.search = out.available;
     out.commands.artifactsList = Boolean(searchHelpRes?.ok || parseJsonOutput(searchHelpRes));
+    out.commands.orchestration = out.available;
 
     const envJson = parseJsonOutput(envRes);
     if (envJson?.ok && Array.isArray(envJson.result?.environments)) {
@@ -505,6 +522,16 @@ function createOrcaCli(opts = {}) {
     return json?.result || { artifacts: [] };
   }
 
+  async function sendOrchestration(target, text, { timeoutMs: t = 30000 } = {}) {
+    const cleanTarget = assertNoControlChars(String(target || "").trim(), "编排目标");
+    const msg = assertNoControlChars(String(text || ""), "提示词");
+    const { json, res } = await runJson(
+      ["orchestration", "send", "--to", cleanTarget, "--prompt", msg, "--json"],
+      { timeoutMs: t },
+    ).catch((e) => ({ json: null, res: { ok: false, stderr: e.message } }));
+    return json?.result || res;
+  }
+
   return {
     bin,
     runWhitelisted,
@@ -522,12 +549,14 @@ function createOrcaCli(opts = {}) {
     listMcpServers,
     searchSessions,
     listArtifacts,
+    sendOrchestration,
     helpers: {
       assertSafeAgentId,
       toOrcaSessionArg,
       bareSessionId,
       assertSafeEnvSelector,
       assertSafeWorktreeSelector,
+      classifyAgentType,
     },
   };
 }
@@ -538,4 +567,5 @@ module.exports = {
   validateCommandArgs,
   toOrcaSessionArg,
   bareSessionId,
+  classifyAgentType,
 };
