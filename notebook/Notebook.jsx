@@ -20,6 +20,8 @@ import {
 } from "./model";
 import { bindInk, ink, recolor } from "./ink";
 import "./notes.css";
+import Write from "./Write";
+import Shelf, { remember, resume } from "./Shelf";
 const pdf = () => import("./pdf");
 const tick = () =>
   new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -231,6 +233,22 @@ function around(api, change) {
     y = es.reduce((n, e) => n + e.y + e.height / 2, 0) / es.length;
   tx(api, new Map(es.map((e) => [e.id, change(e, x, y)])));
 }
+const toolKey = "mathboard:ink:1";
+function readToolPrefs() {
+  try {
+    const { penOnly, back, size, contain } = JSON.parse(
+      localStorage.getItem(toolKey),
+    );
+    return {
+      penOnly: penOnly === true,
+      back: back === true,
+      contain: contain === true,
+      size: Number.isFinite(size) ? Math.max(4, Math.min(90, size)) : 24,
+    };
+  } catch {
+    return {};
+  }
+}
 export default function Notebook({
   api,
   host,
@@ -256,6 +274,7 @@ export default function Notebook({
     [current, C] = useState(""),
     [marked, K] = useState([]),
     [grid, G] = useState(false),
+    [shelf, setShelf] = useState(false),
     [view, W] = useState("连续"),
     [spec, S] = useState(defaults),
     [busy, B] = useState(false),
@@ -265,14 +284,15 @@ export default function Notebook({
     [hits, H] = useState([]),
     [text, X] = useState(false),
     [mode, A] = useState(""),
-    [tool, Z] = useState({
+    [tool, Z] = useState(() => ({
       filter: "ink",
       layer: "all",
       size: 24,
       contain: false,
       penOnly: false,
       back: false,
-    }),
+      ...readToolPrefs(),
+    })),
     [layer, L] = useState("student"),
     [target, J] = useState(""),
     [kind, Y] = useState("annotated"),
@@ -295,7 +315,19 @@ export default function Notebook({
     idx = rows.indexOf(p);
   const pageIds = marked.length ? marked : p ? [p.id] : [];
   const chosen = rows.filter((t) => pageIds.includes(t.id));
-  const suspended = geo || mer || grid || !active;
+  const suspended = geo || mer || grid || shelf || !active;
+  useEffect(() => {
+    const { penOnly, back, size, contain } = tool;
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(
+          toolKey,
+          JSON.stringify({ penOnly, back, size, contain }),
+        );
+      } catch {}
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [tool]);
   const opt = (patch) => Z((v) => ({ ...v, ...patch }));
   const change = (patch) => S((v) => ({ ...v, ...patch }));
   function error(m) {
@@ -319,6 +351,7 @@ export default function Notebook({
       H([]);
       K([]);
     }
+    remember(page);
     C(page.id);
     D(meta(page).book);
     G(false);
@@ -444,6 +477,7 @@ export default function Notebook({
     };
   }, [api, docId, view, rev === -1]);
   useEffect(() => {
+    const fingers = new Set();
     const start = (e) => {
       if (e.target.closest?.("#root .App-toolbar")) {
         A("");
@@ -451,6 +485,8 @@ export default function Notebook({
       }
       if (!e.target.closest?.("#root canvas")) return;
       const state = api.getAppState();
+      if (active && tool.penOnly && e.pointerType === "touch")
+        fingers.add(e.pointerId);
       if (
         active &&
         e.pointerType === "touch" &&
@@ -465,12 +501,24 @@ export default function Notebook({
         api.setActiveTool({ type: "freedraw" });
         dragging.current = false;
       }
-      if (e.pointerType !== "touch" || !tool.penOnly) {
+      if (!active || e.pointerType !== "touch" || !tool.penOnly) {
         window.mbWriting = true;
         last.current = api.getSceneElements().length;
       }
     };
-    const stop = () => {
+    function restorePen() {
+      if (!dragging.current) return;
+      dragging.current = false;
+      if (api.getAppState().activeTool.type === "hand")
+        api.setActiveTool({ type: "freedraw" });
+    }
+    const stop = (e) => {
+      if (e.type === "blur") fingers.clear();
+      else fingers.delete(e.pointerId);
+      if (!fingers.size && dragging.current)
+        requestAnimationFrame(() => {
+          if (!fingers.size) restorePen();
+        });
       if (!window.mbWriting) return;
       window.mbWriting = false;
       const n = last.current;
@@ -504,6 +552,8 @@ export default function Notebook({
     window.addEventListener("pointercancel", stop, true);
     window.addEventListener("blur", stop);
     return () => {
+      fingers.clear();
+      restorePen();
       window.removeEventListener("pointerdown", start, true);
       window.removeEventListener("pointerup", stop, true);
       window.removeEventListener("pointercancel", stop, true);
@@ -539,6 +589,7 @@ export default function Notebook({
       X(false);
       G(false);
       dragging.current = false;
+      setShelf(false);
     }
   }, [active]);
   useEffect(() => {
@@ -845,8 +896,57 @@ export default function Notebook({
     await tick();
     go(pages(api).find((t) => t.id === chosen[0].id));
   }
+  useEffect(() => {
+    if (!active || !p || host) I(false);
+    if (!host) setShelf(false);
+  }, [active, !!p, host]);
+  useEffect(() => {
+    if (immersive && p) remember(p);
+  }, [immersive, p?.id]);
+  function enterWriting() {
+    K([]);
+    X(false);
+    A("");
+    close();
+    I(true);
+  }
+  function leaveWriting() {
+    I(false);
+    A("");
+    show();
+  }
   const panel = (
     <div className="notebook mb-body">
+      {p && (
+        <div className="pair nb-start">
+          <button onClick={() => setShelf(true)}>笔记书架</button>
+          <button className="primary" onClick={enterWriting}>
+            沉浸书写
+          </button>
+          <button
+            onClick={() => {
+              const name = prompt("笔记名称", meta(p).title)?.trim();
+              if (name)
+                tx(
+                  api,
+                  new Map(
+                    rows.map((t) => [
+                      t.id,
+                      modify(t, {
+                        customData: {
+                          ...t.customData,
+                          nbPage: { ...meta(t), title: name.slice(0, 60) },
+                        },
+                      }),
+                    ]),
+                  ),
+                );
+            }}
+          >
+            重命名笔记
+          </button>
+        </div>
+      )}
       <div className="pair">
         <button className="primary" onClick={() => run(() => add([], true))}>
           新建笔记
@@ -973,7 +1073,7 @@ export default function Notebook({
           <div className="pair">
             {choice("当前笔记", docId, Object.fromEntries(books), (id) => {
               K([]);
-              go(all.find((t) => meta(t).book === id));
+              go(resume(all, id));
             })}
             {choice("视图", view, ["单页", "连续", "双页"], (v) => {
               W(v);
@@ -1206,14 +1306,6 @@ export default function Notebook({
       )}
       <div className="pair">
         <button onClick={() => run(paste)}>粘贴至本页</button>
-        <button
-          onClick={() => {
-            I(true);
-            close();
-          }}
-        >
-          沉浸书写
-        </button>
       </div>
       {p && (
         <>
@@ -1313,6 +1405,17 @@ export default function Notebook({
   return (
     <>
       {host && createPortal(panel, host)}
+      {shelf && host && (
+        <Shelf
+          all={all}
+          close={() => setShelf(false)}
+          open={(dest) => {
+            setShelf(false);
+            go(dest);
+            enterWriting();
+          }}
+        />
+      )}
       {grid && (
         <div className="note-grid">
           <div className="pair">
@@ -1363,7 +1466,27 @@ export default function Notebook({
           </div>,
           document.querySelector("#root .excalidraw__canvas-wrapper"),
         )}
-      {!suspended && (mode || p || immersive) && (
+      {immersive && active && p && !geo && !mer && (
+        <Write
+          api={api}
+          exit={leaveWriting}
+          rows={rows}
+          idx={idx}
+          go={go}
+          overview={() => G(true)}
+          add={() => run(() => add())}
+          busy={busy}
+          mode={mode}
+          changeMode={A}
+          tool={tool}
+          opt={opt}
+          layer={layer}
+          setLayer={L}
+          side={side}
+          grid={grid}
+        />
+      )}
+      {!immersive && !suspended && (mode || p) && (
         <div
           className="note-float"
           style={{
@@ -1394,21 +1517,6 @@ export default function Notebook({
             <button className="primary" onClick={() => A("")}>
               {tools[mode]} · 退出
             </button>
-          ) : immersive ? (
-            <>
-              <button onClick={() => api.setActiveTool({ type: "freedraw" })}>
-                笔
-              </button>
-              {toolbar}
-              <button
-                onClick={() => {
-                  I(false);
-                  show();
-                }}
-              >
-                返回
-              </button>
-            </>
           ) : null}
         </div>
       )}

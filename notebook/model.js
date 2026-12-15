@@ -291,6 +291,7 @@ export function arrange(
   tx(api, updates, added, [], true, capture);
 }
 export function focusPage(api, p, fit = "page") {
+  const writing = document.body.dataset.writing === "true";
   if (!p) return;
   const s = api.getAppState(),
     z = Math.min(
@@ -301,7 +302,9 @@ export function focusPage(api, p, fit = "page") {
           ? fit
           : Math.min(
               (s.width - 40) / p.width,
-              fit === "width" ? 10 : (s.height - 154) / p.height,
+              fit === "width"
+                ? 10
+                : (s.height - (writing ? 28 : 154)) / p.height,
             ),
       ),
     );
@@ -310,8 +313,8 @@ export function focusPage(api, p, fit = "page") {
       scrollX: s.width / 2 / z - p.x - p.width / 2,
       scrollY:
         fit === "width"
-          ? 92 / z - p.y
-          : s.height / 2 / z - p.y - p.height / 2 + 28 / z,
+          ? (writing ? 14 : 92) / z - p.y
+          : s.height / 2 / z - p.y - p.height / 2 + (writing ? 0 : 28) / z,
       zoom: { value: z },
     },
     captureUpdate: "NEVER",
