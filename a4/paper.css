@@ -1068,3 +1068,113 @@ footer span {
   background: #2b384c;
   color: #dbe6fb;
 }
+.a4-collab-modal {
+  width: min(480px, 92vw);
+  display: grid;
+  gap: 12px;
+}
+.a4-collab-body {
+  display: grid;
+  gap: 12px;
+}
+.a4-collab-body p {
+  margin: 0;
+  font-size: 13px;
+  color: #5b6e8d;
+  line-height: 1.5;
+}
+.a4-collab-status {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #eff5ff;
+  color: #1d4e89;
+  font-size: 13px;
+}
+.a4-collab-join {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.a4-collab-modal input[type="text"],
+.a4-collab-modal input:not([type]) {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid #d5e1f4;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 13px;
+}
+.a4-collab-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 13px;
+}
+.a4-collab-toggles label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.a4-collab-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.a4-collab-actions button,
+.a4-collab-modal .row button {
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid #d5e1f4;
+  background: #f5f9ff;
+  color: #192534;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+.a4-collab-actions button.primary {
+  background: #2f6fe4;
+  border-color: #2f6fe4;
+  color: #fff;
+}
+.a4-collab-actions button.danger {
+  background: #fff1f2;
+  border-color: #f8b4bc;
+  color: #c92a42;
+}
+.a4-collab-err {
+  margin: 0;
+  color: #c92a42;
+  font-size: 13px;
+}
+:root[data-theme="dark"] .a4-collab-body p {
+  color: #afc3df;
+}
+:root[data-theme="dark"] .a4-collab-status {
+  background: #1f3352;
+  color: #aacbff;
+}
+:root[data-theme="dark"] .a4-collab-modal input[type="text"],
+:root[data-theme="dark"] .a4-collab-modal input:not([type]),
+:root[data-theme="dark"] .a4-collab-actions button,
+:root[data-theme="dark"] .a4-collab-modal .row button {
+  background: #2b384c;
+  border-color: #344359;
+  color: #dbe6fb;
+}
+:root[data-theme="dark"] .a4-collab-actions button.primary {
+  background: #2f6fe4;
+  border-color: #2f6fe4;
+  color: #fff;
+}
+:root[data-theme="dark"] .a4-collab-actions button.danger {
+  background: #4b232b;
+  border-color: #7d3644;
+  color: #ffb8c2;
+}

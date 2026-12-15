@@ -1,11 +1,16 @@
-const fs = require("node:fs"),
+const crypto = require("node:crypto"),
+  fs = require("node:fs"),
   http = require("node:http"),
   path = require("node:path");
+const { Server: SocketIOServer } = require("socket.io");
 const proxy = require("../studio/ocr-proxy.cjs");
 const calcProxy = require("../studio/calc-proxy.cjs");
 const dir = process.env.A4_DIST
   ? path.resolve(process.env.A4_DIST)
   : path.join(__dirname, "dist");
+const defaultRoomsDir = process.env.A4_ROOMS_DIR
+  ? path.resolve(process.env.A4_ROOMS_DIR)
+  : path.resolve(__dirname, "../../rooms");
 const host = process.env.A4_HOST || "192.168.100.82",
   port = Number(process.env.A4_PORT || 5080);
 const mime = {
@@ -19,28 +24,117 @@ const mime = {
   svg: "image/svg+xml",
   json: "application/json",
 };
-async function handler(req, res) {
-  const end = (code) => res.writeHead(code).end();
+function allowedRequest(req) {
   const local = req.socket.localAddress === "127.0.0.1";
   const authority = local
     ? "127.0.0.1:" + req.socket.localPort
     : host + ":" + port;
-  if (
-    req.headers.host !== authority ||
-    !(local
+  const ok =
+    req.headers.host === authority &&
+    (local
       ? req.socket.remoteAddress === "127.0.0.1"
-      : req.socket.remoteAddress.startsWith("192.168.100.")) ||
-    (req.headers.origin && req.headers.origin !== "http://" + authority)
-  )
-    return end(403);
+      : String(req.socket.remoteAddress || "").startsWith("192.168.100.")) &&
+    (!req.headers.origin || req.headers.origin === "http://" + authority);
+  return { ok, local, authority };
+}
+async function readBody(req, maxBytes) {
+  const chunks = [];
+  let size = 0;
+  for await (const b of req) {
+    size += b.length;
+    if (size > maxBytes) return null;
+    chunks.push(b);
+  }
+  return Buffer.concat(chunks);
+}
+function fileEtag(filePath) {
+  if (!fs.existsSync(filePath)) return '"0"';
+  return (
+    '"' +
+    crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex") +
+    '"'
+  );
+}
+function writeAtomic(filePath, buf) {
+  const tmp = filePath + ".tmp." + process.pid + "." + Date.now();
+  fs.writeFileSync(tmp, buf);
+  fs.renameSync(tmp, filePath);
+}
+async function handler(req, res, roomsDir, onScenePut) {
+  const end = (code) => res.writeHead(code).end();
+  const { ok, local, authority } = allowedRequest(req);
+  if (!ok) return end(403);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Referrer-Policy", "same-origin");
   res.setHeader("X-Frame-Options", "DENY");
   const file = req.url.split("?")[0].slice(1) || "index.html";
+  if (file === "a4-socket.io" || file.startsWith("a4-socket.io/")) return;
   if (file === "a4-health") {
     res.setHeader("X-MathBoard-A4", "2");
+    res.setHeader("X-MathBoard-A4-Features", "calc,geo,collab");
     return res.end("MathBoard A4");
+  }
+  const sceneMatch = /^api\/a4-room\/scenes\/([\w-]{20})$/.exec(file);
+  if (sceneMatch) {
+    const p = path.join(roomsDir, "a4_scenes_" + sceneMatch[1] + ".json");
+    if (req.method === "GET") {
+      if (!fs.existsSync(p)) return end(404);
+      const data = fs.readFileSync(p);
+      res.setHeader(
+        "ETag",
+        '"' + crypto.createHash("sha256").update(data).digest("hex") + '"',
+      );
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      return res.end(data);
+    }
+    if (req.method !== "PUT") return end(405);
+    const body = await readBody(req, 24 * 1024 * 1024);
+    if (!body) return end(413);
+    let parsed;
+    try {
+      parsed = JSON.parse(body.toString("utf8"));
+    } catch {
+      return end(400);
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return end(400);
+    }
+    const curTag = fileEtag(p);
+    const ifMatch = req.headers["if-match"];
+    const match =
+      curTag === '"0"' ? ifMatch === "0" || ifMatch === '"0"' : ifMatch === curTag;
+    if (!match) {
+      res.setHeader("ETag", curTag);
+      return end(412);
+    }
+    writeAtomic(p, body);
+    const nextTag =
+      '"' + crypto.createHash("sha256").update(body).digest("hex") + '"';
+    res.setHeader("ETag", nextTag);
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    onScenePut?.(sceneMatch[1], nextTag);
+    return res.end(JSON.stringify({ ok: true, etag: nextTag }));
+  }
+  const sourceMatch = /^api\/a4-room\/sources\/([0-9a-f]{64})$/.exec(file);
+  if (sourceMatch) {
+    const hash = sourceMatch[1];
+    const p = path.join(roomsDir, "a4_pdf_" + hash + ".bin");
+    if (req.method === "GET") {
+      if (!fs.existsSync(p)) return end(404);
+      res.setHeader("Content-Type", "application/pdf");
+      return fs
+        .createReadStream(p)
+        .on("error", () => (res.headersSent ? res.destroy() : end(404)))
+        .pipe(res);
+    }
+    if (req.method !== "PUT") return end(405);
+    const body = await readBody(req, 64 * 1024 * 1024);
+    if (!body) return end(413);
+    const actual = crypto.createHash("sha256").update(body).digest("hex");
+    if (actual !== hash) return end(400);
+    if (!fs.existsSync(p)) writeAtomic(p, body);
+    return end(204);
   }
   if (file === "api/geo-health" && req.method === "GET") {
     const qPort = Number(
@@ -96,10 +190,60 @@ async function handler(req, res) {
   res.setHeader("Content-Type", mime[file.split(".").at(-1)]);
   stream.pipe(res);
 }
-function createServer() {
-  return http.createServer((req, res) =>
-    handler(req, res).catch(() => res.destroy()),
-  );
+function createServer(opts = {}) {
+  const activeRoomsDir = opts.roomsDir
+    ? path.resolve(opts.roomsDir)
+    : defaultRoomsDir;
+  fs.mkdirSync(activeRoomsDir, { recursive: true });
+  let io = null;
+  const server = http.createServer((req, res) => {
+    const p = (req.url || "").split("?")[0];
+    if (p === "/a4-socket.io" || p.startsWith("/a4-socket.io/")) return;
+    handler(req, res, activeRoomsDir, (roomId, tag) =>
+      io?.to(roomId).emit("scene-updated", { etag: tag }),
+    ).catch(() => res.destroy());
+  });
+  io = new SocketIOServer(server, {
+    path: "/a4-socket.io",
+    maxHttpBufferSize: 16 * 1024 * 1024,
+    pingInterval: 5000,
+    pingTimeout: 4000,
+    allowRequest: (req, cb) => cb(null, allowedRequest(req).ok),
+  });
+  io.on("connection", (socket) => {
+    let room = null;
+    socket.on("join-room", async (id) => {
+      if (room || typeof id !== "string" || !/^[\w-]{20}$/.test(id)) return;
+      room = id;
+      await socket.join(id);
+      const ids = [...(io.sockets.adapter.rooms.get(id) || [])];
+      if (ids.length === 1) socket.emit("first-in-room");
+      else socket.to(id).emit("new-user", socket.id);
+      io.to(id).emit("room-user-change", ids);
+    });
+    socket.on("doc-sync", (id, payload) => {
+      if (!room || id !== room || !payload || typeof payload !== "object") return;
+      socket.to(id).emit("doc-sync", { from: socket.id, ...payload });
+    });
+    socket.on("follow-page", (id, info) => {
+      if (!room || id !== room || !info || typeof info !== "object") return;
+      socket.to(id).emit("follow-page", {
+        from: socket.id,
+        bookId: typeof info.bookId === "string" ? info.bookId : "",
+        pageId: typeof info.pageId === "string" ? info.pageId : "",
+        pageIndex: Number.isFinite(Number(info.pageIndex)) ? Number(info.pageIndex) : 0,
+      });
+    });
+    socket.on("disconnecting", () => {
+      if (!room) return;
+      const ids = [...(io.sockets.adapter.rooms.get(room) || [])].filter(
+        (id) => id !== socket.id,
+      );
+      socket.to(room).emit("room-user-change", ids);
+    });
+    socket.emit("init-room");
+  });
+  return server;
 }
 module.exports = createServer;
 if (require.main === module) createServer().listen(port, host);

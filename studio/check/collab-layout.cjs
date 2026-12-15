@@ -34,6 +34,7 @@ function startA4PreviewServer() {
   const outdir = path.resolve("studio/preview-a4");
   fs.mkdirSync(outdir, { recursive: true });
   require("esbuild").buildSync({
+    nodePaths: [path.resolve("node_modules")],
     entryPoints: [path.resolve("a4/app.jsx")],
     outdir,
     jsx: "automatic",

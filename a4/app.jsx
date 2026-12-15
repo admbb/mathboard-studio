@@ -53,6 +53,7 @@ import {
   Image as ImageIcon,
   FileImage,
   FlaskConical,
+  Users,
 } from "lucide-react";
 import {
   W,
@@ -83,6 +84,7 @@ import { createImageElement, svgToDataUrl } from "../src/core/elementFactory";
 import { formula } from "./formula";
 import { Mer } from "../Mer";
 import FormulaModal from "./FormulaModal";
+import { createA4Collab, parseRoomId } from "./collab";
 import {
   SHAPE_TYPES,
   isShape,
@@ -603,7 +605,20 @@ function App() {
     [textEditor, setTextEditor] = useState(null),
     [ctxMenu, setCtxMenu] = useState(null),
     [graphModal, setGraphModal] = useState(null),
-    [libModal, setLibModal] = useState("");
+    [libModal, setLibModal] = useState(""),
+    [collabReady, setCollabReady] = useState(false),
+    [collabState, setCollabState] = useState({
+      active: false,
+      roomId: "",
+      status: "idle",
+      peers: 0,
+      error: "",
+      viewOnly: false,
+      following: false,
+      pendingDirty: false,
+    }),
+    [collabInput, setCollabInput] = useState(""),
+    [collabCopied, setCollabCopied] = useState(false);
 
   const area = useRef(),
     surface = useRef(),
@@ -619,7 +634,14 @@ function App() {
     saved = useRef(null),
     saveTimer = useRef(null),
     pendingDoc = useRef(null),
-    clipboardRef = useRef([]);
+    clipboardRef = useRef([]),
+    docRef = useRef(null),
+    tombstonesRef = useRef({}),
+    collabStateRef = useRef(collabState),
+    collabRef = useRef(null),
+    autoJoinedRef = useRef(false);
+  collabStateRef.current = collabState;
+  docRef.current = doc;
 
   const page = doc?.pages.find((p) => p.id === doc.active),
     idx = doc?.pages.indexOf(page),
@@ -701,12 +723,115 @@ function App() {
     return Promise.resolve();
   }
 
-  function persist(next, previous, debounce = false) {
-    D(next);
+  function isReadOnlyCollab() {
+    return !!(collabStateRef.current.active && collabStateRef.current.viewOnly);
+  }
+
+  function recordDiffAndStamp(next, previous) {
+    if (!next || !previous || next.id !== previous.id) return next;
+    const now = Date.now();
+    const tsMap = tombstonesRef.current;
+    const prevPages = new Map((previous.pages || []).map((p) => [p.id, p]));
+    const nextPageIds = new Set();
+
+    const pages = (next.pages || []).map((p) => {
+      nextPageIds.add(p.id);
+      delete tsMap[p.id];
+      const pp = prevPages.get(p.id);
+      if (!pp) {
+        const items = (p.items || []).map((item) => {
+          if (item?.id) delete tsMap[item.id];
+          return item?.updatedAt ? item : { ...item, updatedAt: now };
+        });
+        return { ...p, items, updatedAt: now };
+      }
+      if (p === pp) {
+        for (const item of p.items || []) {
+          if (item?.id) delete tsMap[item.id];
+        }
+        return p;
+      }
+      const prevItems = new Map((pp.items || []).map((i) => [i.id, i]));
+      const pageItemIds = new Set();
+      let itemsChanged = p.items !== pp.items;
+      const items = (p.items || []).map((item) => {
+        if (item?.id) {
+          pageItemIds.add(item.id);
+          delete tsMap[item.id];
+        }
+        const pi = prevItems.get(item.id);
+        if (!pi || pi !== item) {
+          itemsChanged = true;
+          return { ...item, updatedAt: now };
+        }
+        return item;
+      });
+      for (const pi of pp.items || []) {
+        if (pi?.id && !pageItemIds.has(pi.id)) {
+          tsMap[pi.id] = now;
+          itemsChanged = true;
+        }
+      }
+      const metaChanged =
+        p.paper !== pp.paper ||
+        p.format !== pp.format ||
+        p.landscape !== pp.landscape ||
+        p.wMm !== pp.wMm ||
+        p.hMm !== pp.hMm ||
+        p.rotation !== pp.rotation ||
+        p.name !== pp.name ||
+        p.star !== pp.star ||
+        p.bg !== pp.bg ||
+        p.source !== pp.source ||
+        p.pdfPage !== pp.pdfPage;
+      return itemsChanged || metaChanged ? { ...p, items, updatedAt: now } : p;
+    });
+
+    for (const pp of previous.pages || []) {
+      if (!nextPageIds.has(pp.id)) {
+        tsMap[pp.id] = now;
+        for (const pi of pp.items || []) {
+          if (pi?.id) tsMap[pi.id] = now;
+        }
+      }
+    }
+
+    const docMetaChanged =
+      next.title !== previous.title ||
+      next.subject !== previous.subject ||
+      next.pinned !== previous.pinned;
+    return {
+      ...next,
+      pages,
+      ...(docMetaChanged ? { updatedAt: now } : {}),
+    };
+  }
+
+  function persist(next, previous, debounce = false, opts = {}) {
+    const stamped =
+      !opts.fromCollab && previous && previous.id === next.id
+        ? recordDiffAndStamp(next, previous)
+        : next;
+    docRef.current = stamped;
+    D(stamped);
+    const contentChanged =
+      !previous ||
+      stamped.pages !== previous.pages ||
+      stamped.title !== previous.title ||
+      stamped.subject !== previous.subject ||
+      stamped.pinned !== previous.pinned;
+    if (
+      !opts.fromCollab &&
+      contentChanged &&
+      collabStateRef.current.active &&
+      !collabStateRef.current.viewOnly
+    ) {
+      collabRef.current?.schedulePush(!debounce);
+    }
     clearTimeout(saveTimer.current);
     saveTimer.current = null;
     if (debounce) {
-      pendingDoc.current = { next, prev: previous };
+      pendingDoc.current = { next: stamped, prev: previous };
       setDirty(true);
       S("待保存");
       saveTimer.current = setTimeout(() => {
@@ -714,7 +839,7 @@ function App() {
       }, 220);
     } else {
       pendingDoc.current = null;
-      executeSave(next, previous);
+      executeSave(stamped, previous);
     }
   }
 
@@ -733,6 +858,10 @@ function App() {
 
   async function reset(next) {
     await flushSave();
+    if (collabStateRef.current.active && next?.id !== docRef.current?.id) {
+      collabRef.current?.leaveRoom();
+      tombstonesRef.current = {};
+    }
     if (innerWidth < 760) R(false);
     history.current = { undo: [], redo: [] };
     I([]);
@@ -802,6 +931,11 @@ function App() {
     fetch("/a4-health", { signal: ctl.signal })
       .then((r) => {
         if (!r.ok || r.headers.get("x-mathboard-a4") !== "2") return;
+        const feats = String(r.headers.get("x-mathboard-a4-features") || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (feats.includes("collab")) setCollabReady(true);
         fetch("/api/calc/health", { signal: ctl.signal })
           .then((cr) => {
             if (cr.ok) setCalcReady(true);
@@ -836,6 +970,54 @@ function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const client = createA4Collab({
+      getLocalState: () => ({
+        doc: docRef.current,
+        tombstones: tombstonesRef.current,
+      }),
+      applyRemoteDoc: (nextDoc, nextTombstones, meta = {}) => {
+        tombstonesRef.current = nextTombstones || {};
+        if (meta.fromJoin) {
+          history.current = { undo: [], redo: [] };
+          I([]);
+          persist(nextDoc, null, false, { fromCollab: true });
+        } else {
+          const prev = docRef.current;
+          persist(nextDoc, prev, false, { fromCollab: true });
+        }
+      },
+      onFollowPage: ({ pageId, pageIndex }) => {
+        const cur = docRef.current;
+        if (!cur?.pages?.length) return;
+        const target =
+          cur.pages.find((p) => p.id === pageId) ||
+          cur.pages[
+            Math.max(0, Math.min(cur.pages.length - 1, pageIndex || 0))
+          ];
+        if (target && target.id !== cur.active) {
+          persist({ ...cur, active: target.id }, cur, false, {
+            fromCollab: true,
+          });
+        }
+      },
+      onStatusChange: (st) => {
+        collabStateRef.current = st;
+        setCollabState(st);
+      },
+      onSourceFetched: () => setBgNonce((n) => n + 1),
+    });
+    collabRef.current = client;
+    return () => client.destroy();
+  }, []);
+
+  useEffect(() => {
+    if (!collabReady || !doc || autoJoinedRef.current) return;
+    const rid = parseRoomId(window.location.hash);
+    autoJoinedRef.current = true;
+    if (rid) collabRef.current?.joinRoom(rid);
+  }, [collabReady, !!doc]);
+
   // Watch if current page background failed due to missing PDF
   useEffect(() => {
     if (!page?.source) {
@@ -848,6 +1030,10 @@ function App() {
   }, [page?.id, page?.source, bgNonce]);
 
   function commit(next, selected = [], debounce = false) {
+    if (isReadOnlyCollab()) {
+      E("当前处于只读观看模式");
+      return;
+    }
     const h = history.current;
     h.undo.push(doc);
     if (h.undo.length > 80) h.undo.shift();
@@ -857,6 +1043,10 @@ function App() {
   }
 
   function change(patch, selected = [], debounce = false) {
+    if (isReadOnlyCollab()) {
+      E("当前处于只读观看模式");
+      return;
+    }
     commit(
       {
         ...doc,
@@ -868,6 +1058,10 @@ function App() {
   }
 
   function undo(redo = false) {
+    if (isReadOnlyCollab()) {
+      E("当前处于只读观看模式");
+      return;
+    }
     const h = history.current,
       stack = redo ? h.redo : h.undo;
     if (!stack.length) return;
@@ -1253,7 +1447,7 @@ function App() {
         return;
     }
 
-    if (pinch.current || gesture.current || tool === "hand") return;
+    if (pinch.current || gesture.current || tool === "hand" || isReadOnlyCollab()) return;
     const penEraser =
       e.pointerType === "pen" && (e.buttons === 32 || e.button === 5);
     if (!penEraser && e.button !== 0) return;
@@ -2492,6 +2686,7 @@ function App() {
             onPointerCancel={end}
             onLostPointerCapture={end}
             onDoubleClick={(e) => {
+              if (isReadOnlyCollab()) return;
               const [x, y] = point(e);
               const hit = hitTestItem(
                 x,
@@ -3045,6 +3240,16 @@ function App() {
               icon={Compass}
               onClick={() => setGeoSession({ item: geoSel || null })}
             />
+          )}
+          {collabReady && (
+            <Btn
+              name="实时协作"
+              icon={Users}
+              on={collabState.active}
+              onClick={() => M(modal === "collab" ? "" : "collab")}
+            >
+              {collabState.active ? `协作(${collabState.peers || 1})` : ""}
+            </Btn>
           )}
           {sel.length === 1 && sel[0].customData?.excalimath_latex ? (
             <Btn
@@ -3699,6 +3904,174 @@ function App() {
                 );
               })}
             </div>
+          </section>
+        </div>
+      )}
+
+      {modal === "collab" && (
+        <div
+          className="veil"
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Escape") M("");
+          }}
+        >
+          <section
+            className="a4-collab-modal"
+            role="dialog"
+            aria-label="实时协作"
+            aria-modal="true"
+          >
+            <div className="row">
+              <h2>A4 实时协作</h2>
+              <Btn name="关闭" icon={X} onClick={() => M("")} />
+            </div>
+
+            {!collabState.active ? (
+              <div className="a4-collab-body">
+                <p>
+                  创建协作房间后，局域网设备可通过链接同步书写、PDF 底图、公式与图形，并在断网恢复后自动合并重连期间修改。
+                </p>
+                <div className="a4-collab-actions">
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => collabRef.current?.startRoom()}
+                  >
+                    开始协作
+                  </button>
+                </div>
+                <hr />
+                <label className="a4-collab-join">
+                  <span>加入已有房间</span>
+                  <div className="row">
+                    <input
+                      aria-label="房间号或协作链接"
+                      placeholder="粘贴 20 位房间号或完整链接"
+                      value={collabInput}
+                      onChange={(e) => setCollabInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          collabRef.current?.joinRoom(collabInput);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => collabRef.current?.joinRoom(collabInput)}
+                    >
+                      加入协作
+                    </button>
+                  </div>
+                </label>
+              </div>
+            ) : (
+              <div className="a4-collab-body">
+                <div className="a4-collab-status">
+                  <strong>
+                    {collabState.status === "online"
+                      ? `已连接 · 在线 ${collabState.peers || 1} 人`
+                      : collabState.status === "offline"
+                        ? "离线缓存中（重连后自动合并同步）"
+                        : collabState.status === "error"
+                          ? "同步遇到异常"
+                          : "正在连接协作房间…"}
+                  </strong>
+                  <span>房间号：{collabState.roomId}</span>
+                </div>
+                <div className="row">
+                  <input
+                    aria-label="协作链接"
+                    readOnly
+                    value={
+                      window.location.origin +
+                      window.location.pathname +
+                      "#room=" +
+                      collabState.roomId
+                    }
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const url =
+                        window.location.origin +
+                        window.location.pathname +
+                        "#room=" +
+                        collabState.roomId;
+                      try {
+                        await navigator.clipboard.writeText(url);
+                      } catch {
+                        const ta = document.createElement("textarea");
+                        ta.value = url;
+                        ta.style.position = "fixed";
+                        ta.style.opacity = "0";
+                        document.body.appendChild(ta);
+                        ta.select();
+                        document.execCommand("copy");
+                        ta.remove();
+                      }
+                      setCollabCopied(true);
+                      setTimeout(() => setCollabCopied(false), 1800);
+                    }}
+                  >
+                    {collabCopied ? "已复制" : "复制链接"}
+                  </button>
+                </div>
+                <div className="a4-collab-toggles">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={collabState.viewOnly}
+                      onChange={(e) =>
+                        collabRef.current?.setViewOnly(e.target.checked)
+                      }
+                    />
+                    只读观看模式
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={collabState.following}
+                      onChange={(e) =>
+                        collabRef.current?.setFollowing(e.target.checked)
+                      }
+                    />
+                    跟随协作者翻页
+                  </label>
+                </div>
+                <div className="a4-collab-actions">
+                  <button
+                    type="button"
+                    disabled={collabState.viewOnly}
+                    onClick={() =>
+                      collabRef.current?.broadcastPage(page.id, idx)
+                    }
+                  >
+                    推送当前页给同伴
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => collabRef.current?.syncNow()}
+                  >
+                    立即同步
+                  </button>
+                  <button
+                    type="button"
+                    className="danger"
+                    onClick={() => {
+                      collabRef.current?.leaveRoom();
+                      M("");
+                    }}
+                  >
+                    结束协作
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {collabState.error && (
+              <p className="a4-collab-err">{collabState.error}</p>
+            )}
           </section>
         </div>
       )}
