@@ -1,0 +1,5 @@
+const path=require('path'),fs=require('fs')
+const dir=path.join(__dirname,'ocr')
+const log=fs.openSync(path.join(dir,'startup.log'),'a')
+const child=require('child_process').spawn((process.platform==='win32'?path.join(dir,'env','Scripts','python.exe'):(fs.existsSync(path.join(dir,'env','bin','python3'))?path.join(dir,'env','bin','python3'):path.join(dir,'env','bin','python'))),['-u',path.join(dir,'service.py')],{cwd:dir,windowsHide:true,detached:true,stdio:['ignore',log,log],env:{...process.env,PYTHONUTF8:'1'}})
+child.unref()

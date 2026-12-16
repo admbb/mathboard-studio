@@ -3,3 +3,15 @@
 
 .ocr-config.json
 .ocr-config.json.*.tmp
+.env
+.env.local
+lan.key
+lan.crt
+
+node_modules/
+__pycache__/
+*.pyc
+*.log
+studio/preview/
+studio/preview-a4/
+a4/preview-dist/
