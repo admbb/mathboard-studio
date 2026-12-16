@@ -192,3 +192,16 @@ body.mb[data-night="true"] .mb-settings .mb-ocr-segment button[aria-pressed="tru
 .mb-settings [role="tab"][aria-selected="true"],:root[data-theme="dark"] .mb-settings [role="tab"][aria-selected="true"],body.mb[data-night="true"] .mb-settings [role="tab"][aria-selected="true"]{background:#e8f1fd;color:#0062ce;border-color:#c5dcfa;font-weight:600}
 .mb-settings .mb-ocr-actions button:first-child{background:#0071ec;border-color:#0071ec;color:#fff;font-weight:600}
 .mb-settings .mb-ocr-actions button:first-child:hover{background:#005ec4;filter:none}
+.mb-ocr-model-box { display:flex; flex-direction:column; gap:9px; padding:12px; border:1px solid var(--rule,#cbd5e1); border-radius:12px; min-width:0; }
+.mb-ocr-model-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.mb-ocr-model-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.mb-ocr-badge { display:inline-block; padding:4px 8px; border-radius:10px; background:#e9edf3; color:#334155; font-size:12px; font-weight:600; }
+.mb-ocr-badge[data-state=installed] { background:#d6f5e3; color:#126238; }
+.mb-ocr-badge[data-state=downloading], .mb-ocr-badge[data-state=verifying] { background:#dcecff; color:#0755ad; }
+.mb-ocr-badge[data-state=error] { background:#ffe1e1; color:#a51d1d; }
+.mb-ocr-progress { height:8px; overflow:hidden; border-radius:10px; background:#dce3ed; }
+.mb-ocr-progress-fill { height:100%; border-radius:10px; background:#0071ec; transition:width .2s; }
+.mb-ocr-model-meta { font-size:12px; color:var(--text-muted, #64748b); overflow-wrap:anywhere; }
+.mb-settings .mb-ocr-btn-primary { background:#0071ec; border-color:#0071ec; color:#fff; font-weight:600; }
+.mb-settings .mb-ocr-btn-danger { background:#a82020; border-color:#a82020; color:#fff; }
+:root[data-theme=dark] .mb-ocr-model-meta, body.mb[data-night=true] .mb-ocr-model-meta { color:#b6c2d2; }

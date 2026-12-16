@@ -72,7 +72,7 @@ export function Mer({
     [tex, T] = useState(""),
     [units, U] = useState(true),
     [tool, D] = useState("crop");
-  const [ocrPref, setOcrPref] = useState(() => { try { const p = JSON.parse(localStorage.getItem("mbs.ocr.pref.v1") || "{}"); return { ocrMode: p.ocrMode === "online" ? "online" : "local", ocrProvider: p.ocrProvider === "gemini" ? "gemini" : "doubao" }; } catch { return { ocrMode: "local", ocrProvider: "doubao" }; } });
+  const [ocrPref, setOcrPref] = useState(() => { try { const p = JSON.parse(localStorage.getItem("mbs.ocr.pref.v1") || "{}"); return { ocrMode: p.ocrMode === "local" ? "local" : "online", ocrProvider: p.ocrProvider === "gemini" ? "gemini" : "doubao" }; } catch { return { ocrMode: "online", ocrProvider: "doubao" }; } });
   const [ocrConfig, setOcrConfig] = useState(null), [configOpen, setConfigOpen] = useState(false), [ocrKey, setOcrKey] = useState(""), [ocrModel, setOcrModel] = useState(""), [configMessage, setConfigMessage] = useState("");
   const updatePref = patch => { const next = { ...ocrPref, ...patch }; setOcrPref(next); try { localStorage.setItem("mbs.ocr.pref.v1", JSON.stringify(next)); } catch {} };
   useEffect(() => { fetch(endpoint + "/config").then(r => { if (!r.ok) throw Error(); return r.json(); }).then(setOcrConfig).catch(() => setConfigMessage("无法连接 OCR 配置服务")); }, []);
@@ -158,6 +158,8 @@ export function Mer({
       if (!body) throw Error("无法读取笔迹图像");
       let resp = await send();
       for (let i = 0; i < 10 && ocrPref.ocrMode === "local" && resp.status === 503; i++) {
+        const problem = await resp.clone().json().catch(() => null);
+        if (typeof problem?.error === "string" && problem.error.includes("尚未下载")) break;
         S("正在等待白板主机加载模型…");
         await new Promise((done) => setTimeout(done, 1500));
         if (ctl.signal.aborted) throw new DOMException("已取消", "AbortError");
