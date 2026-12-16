@@ -78,6 +78,7 @@ import {
   save,
   updateCatalogMeta,
   deleteBook,
+  duplicateBook,
   stroke,
   background,
   fromPdf,
@@ -617,6 +618,7 @@ function App() {
   // Shelf & Overview UI states
   const [shelfQuery, setShelfQuery] = useState(""),
     [shelfSubject, setShelfSubject] = useState("全部"),
+    [shelfSort, setShelfSort] = useState("updated"),
     [newBookName, setNewBookName] = useState(""),
     [newBookSubject, setNewBookSubject] = useState(""),
     [editingBookId, setEditingBookId] = useState(""),
@@ -1352,6 +1354,11 @@ function App() {
     (async () => {
       const id = await get("recent");
       await reset(id ? await load(id) : book());
+      const params = new URLSearchParams(location.search);
+      const newA4 = params.get("newA4") === "1", openShelf = params.get("open") === "shelf";
+      if (newA4) { const books = await shelf(true); await reset(book("笔记 " + (books.length + 1), [sheet()])); params.delete("newA4"); }
+      if (openShelf) { L(await shelf(true)); M("shelf"); params.delete("open"); }
+      if (newA4 || openShelf) { const query = params.toString(); window.history.replaceState(window.history.state, "", location.pathname + (query ? "?" + query : "") + location.hash); }
       if (getFlags().offlineSyncV2) {
         initOfflineServiceWorker().catch(() => {});
         migrateLegacyIdbKeyval(getV2Db(), { get }).catch(() => {});
@@ -2535,7 +2542,7 @@ function App() {
     ...new Set(list.map((b) => b.subject).filter(Boolean)),
   ];
   const filteredBooks = list.filter((b) => {
-    if (shelfSubject !== "全部" && b.subject !== shelfSubject) return false;
+    if (shelfSubject === "已置顶" ? !b.pinned : shelfSubject !== "全部" && b.subject !== shelfSubject) return false;
     if (
       shelfQuery.trim() &&
       !(b.title + " " + (b.subject || ""))
@@ -2544,7 +2551,8 @@ function App() {
     )
       return false;
     return true;
-  });
+  }).sort((a, b) => shelfSort === "name" ? (a.title || "").localeCompare(b.title || "", "zh-CN") : (b.updated || 0) - (a.updated || 0));
+  const boardBase = new URLSearchParams(location.search).has("local") ? "http://127.0.0.1:5000/" : "https://192.168.100.82:5443/";
 
   return (
     <div
@@ -4124,6 +4132,14 @@ function App() {
               <Btn name="关闭" icon={X} onClick={() => M("")} />
             </div>
 
+            <div className="shelf-layout">
+              <aside className="shelf-sidebar">
+                <h3>A4 笔记本分组</h3>
+                <div className="shelf-chips">{["全部", "已置顶", ...subjects.slice(1)].map(sub => <button key={sub} type="button" aria-pressed={shelfSubject === sub} onClick={() => setShelfSubject(sub)}>{sub === "全部" ? "全部笔记" : sub} <span>{sub === "全部" ? list.length : sub === "已置顶" ? list.filter(b => b.pinned).length : list.filter(b => b.subject === sub).length}</span></button>)}</div>
+                <h3>无限画布（跨模式直达）</h3>
+                <div className="shelf-canvas-links"><button type="button" onClick={() => location.assign(boardBase + "?open=library")}>打开无限画布书架</button><button type="button" onClick={() => location.assign(boardBase + "?newBoard=1")}>＋ 新建无限画布</button></div>
+              </aside>
+              <div className="shelf-main">
             <div className="shelf-tools">
               <input
                 type="search"
@@ -4132,6 +4148,7 @@ function App() {
                 value={shelfQuery}
                 onChange={(e) => setShelfQuery(e.target.value)}
               />
+              <select aria-label="排序" value={shelfSort} onChange={(e) => setShelfSort(e.target.value)}><option value="updated">最近更新</option><option value="name">名称排序</option></select>
               <label className="import-note-btn">
                 导入 .mathnote
                 <input
@@ -4150,21 +4167,6 @@ function App() {
                 />
               </label>
             </div>
-
-            {subjects.length > 1 && (
-              <div className="shelf-chips">
-                {subjects.map((sub) => (
-                  <button
-                    key={sub}
-                    type="button"
-                    aria-pressed={shelfSubject === sub}
-                    onClick={() => setShelfSubject(sub)}
-                  >
-                    {sub}
-                  </button>
-                ))}
-              </div>
-            )}
 
             <form
               className="shelf-new"
@@ -4251,11 +4253,12 @@ function App() {
                         <span>
                           {b.pinned ? "📌 " : ""}
                           {b.title}
+                          {b.id === doc.id && <em className="shelf-tag">当前</em>}
                           {b.subject ? (
                             <em className="shelf-tag">{b.subject}</em>
                           ) : null}
                         </span>
-                        <small>{b.count} 页</small>
+                        <small>{b.count} 页 · {b.updated ? new Date(b.updated).toLocaleString("zh-CN") : ""}</small>
                       </button>
                       <Btn
                         name={b.pinned ? "取消置顶" : "置顶"}
@@ -4266,6 +4269,7 @@ function App() {
                             await updateCatalogMeta(b.id, {
                               pinned: !b.pinned,
                             });
+                            if (b.id === doc.id) D({ ...doc, pinned: !b.pinned });
                             L(await shelf(true));
                           })
                         }
@@ -4280,6 +4284,7 @@ function App() {
                       >
                         改名
                       </button>
+                      <button type="button" onClick={() => run(async () => { await flushSave(); await duplicateBook(b.id); L(await shelf(true)); })}>复制</button>
                       <button
                         type="button"
                         onClick={() =>
@@ -4321,6 +4326,8 @@ function App() {
                   )}
                 </div>
               ))}
+            </div>
+              </div>
             </div>
           </section>
         </div>

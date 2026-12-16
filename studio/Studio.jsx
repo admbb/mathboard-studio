@@ -1,3 +1,5 @@
+import BoardLibraryModal from "../features/library/BoardLibraryModal";
+import { ensureInitialBoard, getActiveBoardId, saveBoardFromApi, createBoard } from "../features/library/boards";
 import SettingsPanel from "../features/settings/SettingsPanel";
 import Objects from "../sdk/Objects";
 import React, { useState, useEffect, useLayoutEffect } from "react";
@@ -230,6 +232,40 @@ export default function Studio({
     [aiOpen, setAiOpen] = useState(false),
     [aiWidth, setAiWidth] = usePref("aiWidth", 380),
     [orcaDock, setOrcaDock] = usePref("orcaDock", "right");
+  const [boardLibraryOpen, setBoardLibraryOpen] = useState(false);
+  useEffect(() => {
+    let alive = true, timer, ready = false;
+    const inRoom = () => location.hash.startsWith("#room=");
+    const init = async () => {
+      if (inRoom()) return;
+      await ensureInitialBoard(api);
+      if (!alive || inRoom()) return;
+      ready = true;
+      const url = new URL(location.href);
+      const openLibrary = url.searchParams.get("open") === "library";
+      const newBoard = url.searchParams.get("newBoard") === "1";
+      if (openLibrary) url.searchParams.delete("open");
+      if (newBoard) url.searchParams.delete("newBoard");
+      if (openLibrary || newBoard) history.replaceState(history.state, "", url);
+      if (newBoard) await createBoard(api, {});
+      if (openLibrary && alive) setBoardLibraryOpen(true);
+    };
+    init().catch(console.error);
+    const off = api.onChange(() => {
+      if (!ready || inRoom()) return;
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        if (!alive || inRoom()) return;
+        const active = await getActiveBoardId();
+        if (active && !inRoom()) await saveBoardFromApi(active, api);
+      }, 1500);
+    });
+    return () => { alive = false; clearTimeout(timer); off?.(); };
+  }, [api]);
+  const openBoards = () => {
+    if (location.hash.startsWith("#room=")) { alert("协作房间中无法使用本地画布书架"); return; }
+    setBoardLibraryOpen(true);
+  };
   const initialRoomRef = React.useRef(
     typeof location !== "undefined" && location.hash.startsWith("#room=")
       ? location.hash
@@ -996,9 +1032,11 @@ export default function Studio({
               .join("")
           : ""}
       </style>
+      {boardLibraryOpen && <BoardLibraryModal api={api} onClose={() => setBoardLibraryOpen(false)} />}
       {!geo && !focus && (
         <header className="mb-head">
           <div className="mb-brand">
+            <button className="mb-board-library-btn" aria-label="画布书架" title="画布书架" onClick={openBoards}><BookOpen size={18}/><span>画布书架</span></button>
             <Btn
               only
               label={rail ? "收起导航" : "展开导航"}
@@ -1273,6 +1311,8 @@ export default function Studio({
                 <div className="mb-body">
                   {panel === "docs" && (
                     <>
+                      <Btn label="管理所有无限画布（书架）" i={BookOpen} onClick={openBoards} />
+                      <Btn label="新建空白无限画布" i={BookOpen} onClick={() => { if (location.hash.startsWith("#room=")) { alert("协作房间中无法新建本地画布"); return; } createBoard(api, {}).catch(err => alert(String(err))); }} />
                       <h3>{name}</h3>
                       {[
                         ["load-button", "打开白板", FolderOpen],

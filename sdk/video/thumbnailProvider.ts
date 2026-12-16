@@ -11,6 +11,7 @@ export interface VideoCoverAssetMeta {
 }
 const MAX_SIZE = 650 * 1024;
 const DATA_RE = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/i;
+class CoverStorageError extends Error {}
 function decode(dataUrl: string) {
   const m = DATA_RE.exec(dataUrl);
   if (!m) throw Error("封面图片格式无效");
@@ -36,7 +37,8 @@ async function dimensions(dataUrl: string, bytes: Uint8Array, png: boolean) {
 export async function persistCoverDataUrl(dataUrl: string, meta: VideoCoverAssetMeta = {}): Promise<VideoCoverAssetMeta> {
   const { bytes, mime, png } = decode(dataUrl);
   const size = await dimensions(dataUrl, bytes, png);
-  const record = await putAsset(getV2Db(), bytes, mime);
+  let record: Awaited<ReturnType<typeof putAsset>>;
+  try { record = await putAsset(getV2Db(), bytes, mime); } catch { throw new CoverStorageError("封面缓存失败"); }
   return { ...meta, ...size, coverAssetId: record.assetId, coverSha256: record.assetId, coverMimeType: record.mimeType, coverFetchedAt: new Date().toISOString(), coverCacheState: "cached", coverDataUrl: toDataUrl(bytes, mime) };
 }
 export async function loadCoverFromAsset(assetId: string): Promise<string | undefined> {
@@ -60,7 +62,14 @@ export async function fetchAndCacheCover(opts: { originalCoverUrl?: string; serv
       } else { const blob = await response.blob(); if (blob.size > MAX_SIZE || !/^image\/(jpeg|png|webp)$/.test(blob.type)) throw Error("封面格式或大小无效"); data = toDataUrl(new Uint8Array(await blob.arrayBuffer()), blob.type); }
       if (!data) { response = await fetch(endpoint, { signal: opts.signal }); if (!response.ok) throw Error("封面获取失败"); const blob = await response.blob(); if (blob.size > MAX_SIZE || !/^image\/(jpeg|png|webp)$/.test(blob.type)) throw Error("封面格式或大小无效"); data = toDataUrl(new Uint8Array(await blob.arrayBuffer()), blob.type); }
     }
-    return await persistCoverDataUrl(data, { originalCoverUrl, coverSource: source, coverExpiresAt: opts.serverThumbnail?.expiresAt });
+    try {
+      return await persistCoverDataUrl(data, { originalCoverUrl, coverSource: source, coverExpiresAt: opts.serverThumbnail?.expiresAt });
+    } catch (error) {
+      if (!(error instanceof CoverStorageError)) throw error;
+      const { bytes, png } = decode(data);
+      const size = await dimensions(data, bytes, png);
+      return { originalCoverUrl, coverSource: source, coverExpiresAt: opts.serverThumbnail?.expiresAt, coverCacheState: "remote_only", coverDataUrl: data, ...size };
+    }
   } catch { return { originalCoverUrl, coverCacheState: "failed", coverSource: "none" }; }
 }
 async function compressCover(dataUrl: string): Promise<string> {

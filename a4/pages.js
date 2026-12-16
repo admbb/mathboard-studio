@@ -93,6 +93,16 @@ export async function load(id) {
   return { ...manifest, pages };
 }
 
+export async function duplicateBook(id) {
+  const original = await load(id);
+  const pages = original.pages.map(p => ({ ...p, id: uid() }));
+  const index = original.pages.findIndex(p => p.id === original.active);
+  const cloned = { ...original, id: uid(), title: (original.title || "笔记") + " (副本)", pages, active: pages[Math.max(0, index)].id, pinned: false };
+  delete cloned.ids;
+  await save(cloned, null);
+  return cloned;
+}
+
 let chain = Promise.resolve();
 const lastAutoCheckpointAt = new Map();
 
