@@ -23,6 +23,27 @@ const style = `
 #mer .divider{position:absolute;width:100%;border-top:2px dashed #e95732;pointer-events:none}
 #mer .bad{color:#b63928;font-size:13px}
 @media(max-width:720px){#mer section{grid-template-columns:1fr}#mer article{padding:12px}}
+
+#mer article{background:#fff;color:#1c1c1e;border:1px solid rgba(60,60,67,.14);box-shadow:0 14px 40px rgba(15,23,42,.14)}
+#mer small,#mer p{color:#64646b}
+#mer button{height:32px;min-height:32px;padding:0 11px;border-radius:8px;font:500 13px/1 sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:5px;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease;background:#fff;color:#1c1c1e;border:1px solid rgba(60,60,67,.16)}
+#mer button:hover{background:rgba(15,23,42,.055);border-color:rgba(60,60,67,.24)}
+#mer button.on{background:#e8f1fd;color:#0062ce;border:1px solid #c5dcfa;font-weight:600}
+#mer section button.on{background:#0071ec;color:#fff;border-color:#0071ec;font-weight:600}
+#mer section button.on:hover{background:#005ec4}
+#mer input:not([type="checkbox"]):not([type="file"]),#mer textarea{border-radius:8px;border:1px solid rgba(60,60,67,.18);background:#fff;color:#1c1c1e;font-size:13px}
+#mer input:not([type="checkbox"]):not([type="file"]){height:32px;padding:0 10px}
+#mer textarea{height:auto;min-height:32px;padding:9px}
+#mer input:focus,#mer textarea:focus{outline:none;border-color:#0071ec;box-shadow:0 0 0 3px rgba(0,113,236,.14)}
+#mer .box,#mer .preview{background:#fff;border:1px solid rgba(60,60,67,.14);border-radius:8px}
+:is(:root[data-theme="dark"],body.mb[data-theme="dark"]) #mer article{background:#1c1c1e;color:#f5f5f7;border-color:rgba(255,255,255,.12)}
+:is(:root[data-theme="dark"],body.mb[data-theme="dark"]) #mer :is(small,p){color:#aeaeb2}
+:is(:root[data-theme="dark"],body.mb[data-theme="dark"]) #mer :is(button,input:not([type="checkbox"]):not([type="file"]),textarea,.box,.preview){background:#242428;color:#f5f5f7;border-color:rgba(255,255,255,.16)}
+:is(:root[data-theme="dark"],body.mb[data-theme="dark"]) #mer button:hover{background:#34343a;border-color:rgba(255,255,255,.24)}
+:is(:root[data-theme="dark"],body.mb[data-theme="dark"]) #mer button.on{background:#173657;color:#a6ceff;border-color:#315e8e}
+:is(:root[data-theme="dark"],body.mb[data-theme="dark"]) #mer section button.on{background:#0071ec;color:#fff;border-color:#0071ec}
+:is(:root[data-theme="dark"],body.mb[data-theme="dark"]) #mer section button.on:hover{background:#005ec4}
+
 `;
 export function Mer({
   api,
