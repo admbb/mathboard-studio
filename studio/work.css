@@ -770,3 +770,21 @@ body.mb #root .main-menu-trigger { position:fixed !important; left:-9999px !impo
 #excalimath .calc-menu button { border: 0 !important; background: transparent !important; height: auto !important; min-height: 30px !important; padding: 5px 10px !important; }
 #excalimath .calc-menu button:hover { background: var(--tint) !important; }
 #excalimath .calc-menu button.danger:hover { background: color-mix(in srgb, #dc2626 12%, transparent) !important; }
+body.mb #root { inset: 0; width: 100vw; height: 100vh; }
+body.mb:not([data-geo="true"]) #root .App-toolbar,
+body.mb:not([data-geo="true"]) #root .App-bottom-bar,
+body.mb:not([data-geo="true"]) #root .layer-ui__wrapper__footer-left { visibility: hidden !important; pointer-events: none !important; }
+.spatial-hidden-controls > .gg-entry, .spatial-hidden-controls > .mo-add { position:fixed!important; left:-9999px!important; top:-9999px!important; }
+.spatial-popover-anchor {position:fixed;left:50%;z-index:1100;width:0;height:0;}
+.spatial-popover-anchor.bottom {bottom:84px}.spatial-popover-anchor.top {top:130px}
+.spatial-popover-anchor .chrome-popover {left:0;transform:translateX(-50%)}
+.spatial-pane {position:relative!important;inset:auto!important;width:auto!important;height:auto!important;max-height:75vh;box-shadow:none!important;border:0!important;overflow:auto;}
+.spatial-pane > .mb-title,.spatial-pane > .mb-grip {display:none!important}
+.chrome-hud-body,.chrome-drawer-body,.chrome-sheet-body {min-height:0;max-height:75vh;overflow:auto;padding:0}
+.chrome-drawer {top:70px;bottom:70px}
+html[data-writing="true"] .selection-context-bar {display:none}
+body.mb:not([data-geo="true"]) #root .undo-redo-buttons {visibility:hidden!important;pointer-events:none!important}
+.lg-ink-slot::before {display:none}
+.spatial-popover-anchor .chrome-popover {margin-left:0;transform:translateX(-50%);animation:none}
+body.mb:not([data-geo="true"]) #root [data-testid="button-undo"],body.mb:not([data-geo="true"]) #root [data-testid="button-redo"] {visibility:hidden!important;pointer-events:none!important}
+@media (max-width:767px) { .lg-pen-box .lg-ink-slot:not(.active) {display:inline-grid} }

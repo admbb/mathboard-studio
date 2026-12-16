@@ -1,4 +1,19 @@
 import { saveCustomTemplate } from "../src/geo/templates";
+import "../src/design-system";
+import "../src/chrome/chrome.css";
+import "../src/chrome/overlays.css";
+import { createA4EngineAdapter } from "../src/adapters/a4EngineAdapter";
+import { StudioChromeProvider, useStudioChrome } from "../src/chrome/StudioChromeProvider";
+import { TopIslands } from "../src/chrome/TopIslands";
+import { FloatingToolDock } from "../src/chrome/FloatingToolDock";
+import { CornerStatusPills } from "../src/chrome/CornerStatusPills";
+import { FocusCapsule } from "../src/chrome/FocusCapsule";
+import { SelectionContextBar } from "../src/chrome/SelectionContextBar";
+import { BrushPaperPopover } from "../src/chrome/popovers/BrushPaperPopover";
+import { ToolboxPopover } from "../src/chrome/popovers/ToolboxPopover";
+import { MoreMenuPopover } from "../src/chrome/popovers/MoreMenuPopover";
+import { InsertPopover } from "../src/chrome/popovers/InsertPopover";
+import { EraserSubPopover, SelectSubPopover, ShapesSubPopover } from "../src/chrome/popovers/ToolSubPopovers";
 import { latexToGeoGebra } from "../features/math/latexToGeoGebra";
 import SettingsPanel from "../features/settings/SettingsPanel";
 import { DragSnap, paintGuides } from "../layout/snap";
@@ -585,7 +600,35 @@ function drawOutlinePolygon(ctx, pts, color, alpha) {
   ctx.restore();
 }
 
+function A4Chrome({adapter,tool,prefs,setPrefs,page,onPaper,onClear,onText,onSettings,noSnap,setNoSnap,selection,onEdit,onVerify,isReadOnly}) {
+  const c=useStudioChrome();
+  useEffect(() => { const button=document.querySelector('.lg-island-nav button[aria-label="书架"]'); if(button) button.setAttribute('aria-label','笔记书架'); }, [c.focusMode]);
+  const close=()=>c.setActivePopover(null);
+  const pp={open:true,onClose:close,dockPosition:c.dockPosition};
+  const active=tool === "marker" ? "highlighter" : ["stroke","pixel"].includes(tool) ? "eraser" : ["lasso","rect"].includes(tool) ? "select" : SHAPE_TYPES.includes(tool) || ["triangle","axes"].includes(tool) ? "shapes" : tool;
+  const slot=c.penSlots[c.activePenIndex];
+  const run=(fn)=>{close();fn();};
+  const more=id=>{ if(id === "dock") c.setDockPosition(c.dockPosition === "bottom" ? "top" : "bottom"); else if(id === "hand") c.setHandPreference(c.handPreference === "right" ? "left" : "right"); else if(id === "transparency") c.setReducedTransparency(!c.reducedTransparency); else if(id === "theme") setPrefs({...prefs,theme:prefs.theme === "light" ? "dark" : prefs.theme === "dark" ? "system" : "light"}); else if(id === "settings") onSettings(); else if(id === "history") adapter.onOpenVersionHistory?.(); else if(id === "pdf") adapter.openNativeAction("export-pdf"); else if(id === "png") adapter.openNativeAction("export-png"); else if(id === "open") adapter.openNativeAction("open-file"); else if(id === "find") adapter.openNativeAction("find"); else adapter.openNativeAction("toggle-native-inspector"); close(); };
+  const brush=(key,value)=>{ if(key === "paper") {onPaper(value);return;} if(key === "rulerGuides") {setPrefs({...prefs,showRulers:value});return;} if(key === "palmRejection") {setPrefs({...prefs,penOnly:value});return;} const next={...slot,[key]: key === "smoothing" ? (value ? .5 : 0) : value}; c.setPenSlots(c.penSlots.map((p,i)=>i===c.activePenIndex?next:p)); adapter.applyPenPreset(next); };
+  const selectionAction=id=>{ if(id === "edit") onEdit(); else if(id === "verify") onVerify(); else if(id === "copyLatex") navigator.clipboard?.writeText(selection.payload?.latex || ""); else {const map={ai:"ai-explain",pauseSnap:"suspend-snap",copy:"duplicate",ggb:"ggb-plot"};adapter.runSelectionAction(map[id] || id);} };
+  return <>
+    <TopIslands adapter={adapter}/><FloatingToolDock adapter={adapter} activeTool={active}/><CornerStatusPills adapter={adapter}/><FocusCapsule adapter={adapter}/>
+    {selection.boundsViewport && !c.focusMode && !isReadOnly && <SelectionContextBar mode="a4" selection={{type:selection.kind,count:selection.count,boundsViewport:{left:selection.boundsViewport.x,top:selection.boundsViewport.y,right:selection.boundsViewport.x+selection.boundsViewport.width,bottom:selection.boundsViewport.y+selection.boundsViewport.height}}} locked={selection.locked} onAction={selectionAction}/>}
+    <div className={'a4-popover-anchor '+(c.activePopover === 'insert' || c.activePopover === 'more' ? 'a4-popover-top' : 'a4-popover-dock '+c.dockPosition)}>
+      {c.activePopover === 'insert' && <InsertPopover {...pp} mode="a4" onAction={id=>run(()=>{if(id==='text')onText();else adapter.insertContent(({pdf:'pdf',image:'image',embed:'interactive',batch:'image'})[id] || 'interactive',null);})}/>}
+      {c.activePopover === 'more' && <MoreMenuPopover {...pp} onAction={more}/>}
+      {c.activePopover === 'brush-paper' && <BrushPaperPopover {...pp} mode="a4" color={slot.color} width={slot.width} pressure={slot.pressure} smoothing={!!slot.smoothing} palmRejection={!!prefs.penOnly} rulerGuides={!!prefs.showRulers} grid={false} snap={!noSnap} background="#ffffff" paper={page.paper} onChange={brush} onOpenProperties={()=>{close();adapter.openNativeAction('toggle-native-inspector');}}/>}
+      {c.activePopover === 'toolbox' && <ToolboxPopover {...pp} pinned={c.pinnedToolboxIds} onOpen={id=>run(()=>adapter.onOpenToolboxItem?.(id))} onTogglePin={id=>c.setPinnedToolboxIds(c.pinnedToolboxIds.includes(id)?c.pinnedToolboxIds.filter(x=>x!==id):[...c.pinnedToolboxIds,id])}/>}
+      {c.activePopover === 'eraser-sub' && <EraserSubPopover {...pp} onAction={id=>run(()=>id==='clear' ? (!isReadOnly && onClear()) : adapter.setActiveTool('eraser',id))}/>}
+      {c.activePopover === 'select-sub' && <SelectSubPopover {...pp} onAction={id=>run(()=>adapter.setActiveTool('select',id))}/>}
+      {c.activePopover === 'shapes-sub' && <ShapesSubPopover {...pp} snap={!noSnap} autoCorrect={!!prefs.autoCorrect} onAction={id=>{if(id==='snap')setNoSnap(!noSnap);else if(id==='autoCorrect')setPrefs({...prefs,autoCorrect:!prefs.autoCorrect});else run(()=>adapter.setActiveTool(id));}}/>}
+    </div>
+  </>;
+}
+
 function App() {
+  const chrome = useStudioChrome();
+  const [, refreshChromePosition] = useState(0);
   const [doc, D] = useState(null),
     [error, E] = useState(""),
     [status, S] = useState(""),
@@ -593,7 +636,7 @@ function App() {
     [list, L] = useState([]),
     [ids, I] = useState([]),
     [tool, T] = useState("pen"),
-    [rail, R] = useState(innerWidth >= 1000),
+    [rail, R] = useState(false),
     [options, O] = useState(false),
     [fit, F] = useState("page"),
     [userZoom, setUserZoom] = useState(1),
@@ -641,6 +684,7 @@ function App() {
     [calcOpen, setCalcOpen] = useState(false),
     [calcSeed, setCalcSeed] = useState(null),
     [geoOrigin, setGeoOrigin] = useState(""),
+    [geoWarm, setGeoWarm] = useState(false),
     [geoSession, setGeoSession] = useState(null),
     [shapeMenu, setShapeMenu] = useState(false),
     [toolsMenu, setToolsMenu] = useState(false),
@@ -678,6 +722,7 @@ function App() {
     history = useRef({ undo: [], redo: [] }),
     files = useRef({}),
     input = useRef(),
+    relinkTarget = useRef(null),
     last = useRef(),
     saved = useRef(null),
     saveTimer = useRef(null),
@@ -688,6 +733,9 @@ function App() {
     collabStateRef = useRef(collabState),
     collabRef = useRef(null),
     autoJoinedRef = useRef(false);
+  useEffect(() => { R(chrome.leftDrawerOpen); }, [chrome.leftDrawerOpen]);
+  useEffect(() => { setAiOpen(chrome.rightDrawerOpen); }, [chrome.rightDrawerOpen]);
+  useEffect(() => { setFocusMode(chrome.focusMode); }, [chrome.focusMode]);
   collabStateRef.current = collabState;
   docRef.current = doc;
 
@@ -1349,7 +1397,7 @@ function App() {
       tombstonesRef.current = {};
       setCollabHostRoom("");
     }
-    if (innerWidth < 760) R(false);
+    if (innerWidth < 760) { R(false); chrome.setLeftDrawerOpen(false); }
     history.current = { undo: [], redo: [] };
     I([]);
     M("");
@@ -1599,7 +1647,7 @@ function App() {
     flushSave();
     I([]);
     O(false);
-    if (innerWidth < 760) R(false);
+    if (innerWidth < 760) { R(false); chrome.setLeftDrawerOpen(false); }
     persist({ ...doc, active: p.id }, doc, false);
   }
 
@@ -1624,7 +1672,7 @@ function App() {
         );
     a.splice(idx + 1, 0, p);
     commit({ ...doc, pages: a, active: p.id });
-    if (innerWidth < 760) R(false);
+    if (innerWidth < 760) { R(false); chrome.setLeftDrawerOpen(false); }
   }
 
   function move(dir) {
@@ -1677,7 +1725,7 @@ function App() {
     setShapeMenu(false);
     setToolsMenu(false);
     setCtxMenu(null);
-    if (innerWidth < 760) R(false);
+    if (innerWidth < 760) { R(false); chrome.setLeftDrawerOpen(false); }
   }
 
   const apiRef = useRef({}),
@@ -2128,7 +2176,7 @@ function App() {
       bypass: e.altKey,
       constrain: e.shiftKey,
       mode: activeMode,
-      sim: e.pointerType !== "pen",
+      sim: prefs.pressure === false ? false : e.pointerType !== "pen",
       delta: [0, 0],
     };
     preview();
@@ -2149,7 +2197,7 @@ function App() {
       const m = g.mode === "marker" ? "marker" : "pen";
       const poly = outline({
         points: pts.map(([a, b]) => [a, b]),
-        pressures: pts.map(([, , pr]) => pr),
+        pressures: pts.map(([, , pr]) => prefs.pressure === false ? 0.5 : pr),
         strokeWidth: prefs[m + "Width"],
         opacity: m === "marker" ? 36 : 100,
         simulatePressure: g.sim,
@@ -2228,6 +2276,11 @@ function App() {
         constrain: g.constrain,
       });
       drawShapeCanvas(ctx, previewEl);
+    } else if (["triangle","axes"].includes(g.mode)) {
+      ctx.beginPath();
+      if (g.mode === "triangle") { ctx.moveTo((x+u)/2,y); ctx.lineTo(x,v); ctx.lineTo(u,v); ctx.closePath(); }
+      else { ctx.moveTo(x,(y+v)/2); ctx.lineTo(u,(y+v)/2); ctx.moveTo((x+u)/2,v); ctx.lineTo((x+u)/2,y); }
+      ctx.stroke();
     } else if (g.mode === "move") {
       const dx = Math.max(
           -bounds.x,
@@ -2321,13 +2374,22 @@ function App() {
     try {
       if (["pen", "marker"].includes(g.mode)) {
         const m = g.mode === "marker" ? "marker" : "pen";
-        const item = stroke(pts, {
+        const pressurePts = prefs.pressure === false ? pts.map(([x,y]) => [x,y,.5]) : pts;
+        const inkPts = prefs.smoothing === 0 && pressurePts.length > 2 ? pressurePts : pressurePts.map((p,i,a) => i && i<a.length-1 ? [(a[i-1][0]+2*p[0]+a[i+1][0])/4,(a[i-1][1]+2*p[1]+a[i+1][1])/4,p[2]] : p);
+        if (prefs.autoCorrect && m === "pen" && inkPts.length >= 3) {
+          const first=inkPts[0], lastPoint=inkPts.at(-1), dx=lastPoint[0]-first[0], dy=lastPoint[1]-first[1], length=Math.hypot(dx,dy);
+          const deviation=length ? Math.max(...inkPts.map(p=>Math.abs(dy*(p[0]-first[0])-dx*(p[1]-first[1]))/length)) : Infinity;
+          if (length >= 24 && deviation <= Math.max(3,length*.035)) { const line=makeShapeElement("line",first[0],first[1],lastPoint[0],lastPoint[1],{strokeColor:prefs.pen,strokeWidth:prefs.penWidth}); change({items:[...page.items,line]},[line.id]); return; }
+        }
+        const item = stroke(inkPts, {
           strokeWidth: prefs[m + "Width"],
           strokeColor: prefs[m],
           opacity: m === "marker" ? 36 : 100,
           simulatePressure: g.sim,
         });
         change({ items: [...page.items, item] }, [], true);
+      } else if (["triangle", "axes"].includes(g.mode)) {
+        const [sx,sy]=pts[0], [ex,ey]=pts.at(-1); if (Math.hypot(ex-sx,ey-sy)>=6) { const x0=Math.min(sx,ex),x1=Math.max(sx,ex),y0=Math.min(sy,ey),y1=Math.max(sy,ey); const segments=g.mode === "triangle" ? [[(x0+x1)/2,y0,x0,y1],[x0,y1,x1,y1],[x1,y1,(x0+x1)/2,y0]] : [[x0,(y0+y1)/2,x1,(y0+y1)/2],[(x0+x1)/2,y1,(x0+x1)/2,y0]]; const group=uid(); const items=segments.map(([a,b,c,d])=>({...makeShapeElement(g.mode === "axes" ? "arrow" : "line",a,b,c,d,{strokeColor:prefs.pen,strokeWidth:prefs.penWidth}),groupIds:[group]})); change({items:[...page.items,...items]},items.map(i=>i.id)); T("rect"); }
       } else if (["line", "arrow", "rectangle", "ellipse", "diamond"].includes(g.mode)) {
         const [sx, sy] = pts[0],
           [ex, ey] = pts.at(-1);
@@ -2489,7 +2551,7 @@ function App() {
         change({ items: page.items.filter((el) => !ids.includes(el.id)) });
       } else if (e.key === "Escape") {
         if (focusMode) setFocusMode(false);
-        if (innerWidth < 760) R(false);
+        if (innerWidth < 760) { R(false); chrome.setLeftDrawerOpen(false); }
         I([]);
         O(false);
         setShapeMenu(false);
@@ -2582,6 +2644,28 @@ function App() {
   }).sort((a, b) => shelfSort === "name" ? (a.title || "").localeCompare(b.title || "", "zh-CN") : (b.updated || 0) - (a.updated || 0));
   const boardBase = new URLSearchParams(location.search).has("local") ? "http://127.0.0.1:5000/" : "https://192.168.100.82:5443/";
 
+  const selectedLatex = sel[0]?.customData?.mathObjectV2?.latex || sel[0]?.customData?.excalimath_latex || "";
+  const chromeAdapter = createA4EngineAdapter({
+    getDocumentMeta: () => ({ id: doc.id, title: doc.title, saveState: collabState.active ? "collab" : (dirty || status === "正在保存" ? "saving" : "saved"), peerCount: collabState.peers }),
+    renameDocument: async title => { if (title.trim()) commit({ ...doc, title: title.trim().slice(0, 60) }); },
+    setActiveTool: (id, sub) => { const map = { highlighter:"marker", eraser:sub === "partial" ? "pixel" : "stroke", select:sub === "box" ? "rect" : "lasso" }; select(map[id] || id); },
+    applyPenPreset: p => { K({ ...prefs, pen:p.color, penWidth:p.width, pressure:p.pressure, smoothing:p.smoothing }); select("pen"); },
+    undo: () => undo(), redo: () => undo(true), canUndo: () => !!history.current.undo.length && !isReadOnlyCollab(), canRedo: () => !!history.current.redo.length && !isReadOnlyCollab(),
+    getZoom: () => scale, setZoom: value => { if (value === "fit-width" || value === "reset") { F(value === "fit-width" ? "width" : "page"); setUserZoom(1); } else setUserZoom(Math.max(.4, Math.min(4, value / baseScale))); },
+    getPageState: () => ({ current:idx+1, total:doc.pages.length, isBookmarked:!!page.star }),
+    navigatePage: action => { if (action === "insert") add(); else if (action === "toggle-bookmark") change({star:!page.star}); else { const target = typeof action === "number" ? action - 1 : idx + (action === "prev" ? -1 : 1); if (doc.pages[target]) go(doc.pages[target]); } },
+    setBackgroundOrPaper: config => { if (config.paperStyle && !page.source) change({paper:({blank:"空白",lined:"横线",grid:"方格",dot:"点阵",cornell:"康奈尔"})[config.paperStyle] || config.paperStyle}); if (config.snapToObjects !== undefined) pauseSnap(!config.snapToObjects); },
+    getSelection: () => { const r=surface.current?.getBoundingClientRect(); const b=r && bounds ? {x:r.left+bounds.x*scale,y:r.top+bounds.y*scale,width:bounds.width*scale,height:bounds.height*scale} : null; const first=sel[0]; return {kind: !first ? "none" : sel.length > 1 ? "multi" : selectedLatex ? "formula" : first.customData?.geogebra ? "geogebra" : first.type === "text" ? "text" : ["freedraw","draw","stroke"].includes(first.type) ? "ink" : "interactive", count:sel.length, boundsViewport:b, locked:sel.some(i => i.locked), payload:{latex:selectedLatex,objectId:first?.id} }; },
+    runSelectionAction: (action) => { if (action === "ai-explain") { setAiOpen(true); chrome.setRightDrawerOpen(true); return; } if (action === "ocr") { recognize(); return; } if (action === "sympy") { if (calcReady) openCalc(selectedLatex ? {expr:selectedLatex,op:"simplify"} : null); else S("SymPy 服务尚未就绪"); return; } if (action === "ggb-plot") { const spec=latexToGeoGebra(selectedLatex); if (spec.ok) setGeoSession({item:null,plot:{expr:spec.expr,commands:spec.commands,latex:selectedLatex}}); else S(spec.error || "无法转换此公式"); return; } if (action === "suspend-snap") { pauseSnap(!noSnap); return; } if (isReadOnlyCollab()) return; if (action === "delete" && !sel.some(i=>i.locked)) change({items:page.items.filter(i=>!ids.includes(i.id))}); if (action === "lock") change({items:page.items.map(i=>ids.includes(i.id)?{...i,locked:!i.locked}:i)},ids); if (action === "duplicate") { const copies=clonePageItems(sel,page.id,20,20,pw,ph); change({items:[...page.items,...copies]},copies.map(i=>i.id)); } },
+    insertContent: async (type,data) => { if(type === "pdf") input.current?.click(); else if(type === "image") pickLocalImage(); else if(type === "latex") setFormulaEdit({initial:typeof data === "string" ? data : (data?.latex || ""),target:null}); else if(type === "ggb") setGeoSession({item:null}); else if(type === "svg-graph") setGraphModal({config:null,target:null}); else if(type === "asset") setLibModal("教学"); else document.querySelector(".a4-native-objects .mo-add")?.click(); },
+    openNativeAction: action => { if(action === "export-pdf") run(() => exportPdf(doc,S,{mode:exportMode})); else if(action === "export-png") run(() => exportPagePng(doc,page)); else if(action === "open-file") input.current?.click(); else if(action === "toggle-native-inspector") O(true); else if(action === "find") { chrome.setLeftDrawerOpen(true); R(true); } else S("此操作请在高级设置中完成"); },
+    onOpenLibrary: () => run(async () => { L(await shelf(true)); setConfirmDelBook(""); M("shelf"); }),
+    onOpenCollab: () => M("collab"), onOpenVersionHistory: () => setDataHubTab("history"), onOpenFormula: () => setFormulaEdit({initial:"",target:null}), onOpenOcr: recognize,
+    onOpenGgb: () => geoOrigin ? setGeoSession({item:geoSel || null}) : S("GeoGebra 尚未就绪"), onGgbHover: () => { setGeoWarm(true); window.dispatchEvent(new Event("a4-ggb-prewarm")); if (geoOrigin) ["/runtime/deployggb.js","/frame.html"].forEach(path=>fetch(geoOrigin+path,{cache:"force-cache"}).catch(()=>{})); },
+    onOpenToolboxItem: id => { if(id === "sympy") { if (calcReady) openCalc(); else S("SymPy 服务尚未就绪"); } else if(id === "graph") setGraphModal({config:null,target:null}); else setLibModal(id === "lab" ? "实验" : "教学"); },
+    onModeChange: mode => { if(mode === "infinite" && !busy && !dirty) location.assign(boardBase); else if(mode === "infinite") S("请等待笔记保存"); },
+  });
+
   return (
     <div
       className={
@@ -2590,14 +2674,7 @@ function App() {
         (focusMode ? " focus-mode" : "")
       }
     >
-      {!focusMode && (
-        <header className="top">
-        <div className="group">
-          <Switch
-            paper
-            busy={busy || dirty || status === "正在保存" || status === "保存失败"}
-          />
-          <Objects
+      <div className="a4-native-objects">          <Objects
             api={api}
             surface={surface}
             select={select}
@@ -2663,172 +2740,19 @@ function App() {
               );
             }}
           />
-          <Btn
-            name="笔记书架"
-            icon={BookOpen}
-            onClick={() =>
-              run(async () => {
-                L(await shelf(true));
-                setConfirmDelBook("");
-                M("shelf");
-              })
-            }
-          />
-          <Btn
-            name="页面导航"
-            icon={PanelLeft}
-            on={rail}
-            onClick={() => R(!rail)}
-          />
-          {editingTitle ? (
-            <form
-              className="name-edit"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const t = titleDraft.trim();
-                if (t && t !== doc.title) commit({ ...doc, title: t.slice(0, 60) });
-                setEditingTitle(false);
-              }}
-            >
-              <input
-                autoFocus
-                aria-label="编辑笔记名称"
-                maxLength={60}
-                value={titleDraft}
-                onChange={(e) => setTitleDraft(e.target.value)}
-                onBlur={() => {
-                  const t = titleDraft.trim();
-                  if (t && t !== doc.title) commit({ ...doc, title: t.slice(0, 60) });
-                  setEditingTitle(false);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") setEditingTitle(false);
-                }}
-              />
-            </form>
-          ) : (
-            <button
-              type="button"
-              className="name"
-              title="点击修改笔记标题"
-              onClick={() => {
-                setTitleDraft(doc.title);
-                setEditingTitle(true);
-              }}
-            >
-              {doc.title}
-            </button>
-          )}
-          <StatusPill
-            compact
-            onClick={() => setDataHubTab("history")}
-          />
-        </div>
-        <div className="writing-strip">
-        <div className="group pens">
-          {tools.map(([k, name, icon]) => (
-            <Btn
-              name={name}
-              key={k}
-              icon={icon}
-              on={tool === k}
-              onClick={() => select(k)}
-            >
-              {["stroke", "pixel"].includes(k) && (
-                <small>{k === "stroke" ? "整" : "局"}</small>
-              )}
-            </Btn>
-          ))}
-          <Btn
-            name="图形工具"
-            icon={Shapes}
-            on={shapeMenu || SHAPE_TYPES.includes(tool)}
-            onClick={() => {
-              setShapeMenu((v) => !v);
-              setToolsMenu(false);
-              O(false);
-            }}
-          />
-        </div>
-        <div className="group palette">
-          {(kind === "pen" ? colors : marker).map((c, i) => (
-            <Btn
-              key={c}
-              name={"颜色" + (i + 1)}
-              onClick={() => {
-                K({ ...prefs, [kind]: c });
-                select(kind);
-              }}
-            >
-              <i style={{ background: c }}>
-                {c === prefs[kind] && (
-                  <Check
-                    size={14}
-                    color={kind === "marker" ? "#192534" : "white"}
-                  />
-                )}
-              </i>
-            </Btn>
-          ))}
-          <Btn
-            name="书写设置"
-            icon={Settings2}
-            on={options}
-            onClick={() => O(!options)}
-          />
-        </div>
-        </div>
-        <div className="group actions">
-          <Btn
-            name="撤销"
-            icon={Undo2}
-            disabled={!history.current.undo.length}
-            onClick={() => undo()}
-          />
-          <Btn
-            name="重做"
-            icon={Redo2}
-            disabled={!history.current.redo.length}
-            onClick={() => undo(true)}
-          />
-          <Btn
-            name="导入 PDF"
-            icon={FileUp}
-            onClick={() => input.current.click()}
-          />
-          <Btn
-            name="导出 PDF"
-            icon={FileDown}
-            onClick={() => run(() => exportPdf(doc, S, { mode: exportMode }))}
-          />
-          <Btn
-            name="教学工具"
-            icon={ChartSpline}
-            on={toolsMenu}
-            onClick={() => {
-              setToolsMenu((v) => !v);
-              setShapeMenu(false);
-              O(false);
-            }}
-          />
-        </div>
-        <input
-          hidden
-          ref={input}
-          type="file"
-          accept="application/pdf"
-          onChange={(e) => {
-            const f = e.target.files[0];
-            if (f)
-              run(async () => {
-                S("正在导入…");
-                await reset(await fromPdf(f));
-              });
-            e.target.value = "";
-          }}
-        />
-      </header>
-      )}
+      </div>
+      <A4Chrome adapter={chromeAdapter} tool={tool} prefs={prefs} setPrefs={K}
+        page={page} onPaper={paper => change({ paper })} onClear={() => change({items: []})}
+        onText={() => select("text")} onSettings={() => setV2SettingsOpen(true)} noSnap={noSnap} setNoSnap={pauseSnap}
+        selection={chromeAdapter.getSelection()} onEdit={() => { const item=sel[0]; if(!item || item.locked) return; if(item.customData?.geogebra) setGeoSession({item}); else if(item.type === "text") setTextEditor({x:item.x,y:item.y,value:item.text || "",target:item,fontSize:item.fontSize || 20,color:item.strokeColor || prefs.pen}); else if(selectedLatex) edit(item); }} onVerify={() => calcReady ? openCalc({expr:selectedLatex,op:"verify"}) : S("SymPy 服务尚未就绪")}
+        isReadOnly={isReadOnlyCollab()} />
+      <input hidden ref={input} type="file" accept="application/pdf" onChange={(e) => {
+        const f = e.target.files[0];
+        const source = relinkTarget.current; relinkTarget.current = null;
+        if (f && source) run(async () => { const maxN=Math.max(1,...doc.pages.filter(p=>p.source===source).map(p=>p.n || 1)); await relinkPdf(source,f,maxN); setMissingBanner(""); setBgNonce(n=>n+1); S("已重新关联 PDF 原件"); });
+        else if (f) run(async () => { S("正在导入…"); await reset(await fromPdf(f)); });
+        e.target.value = "";
+      }} />
 
       {shapeMenu && !focusMode && (
         <section className="popover-bar shape-popover" role="toolbar" aria-label="图形与文字工具">
@@ -3166,7 +3090,7 @@ function App() {
 
       <div className="workspace">
         {rail && !focusMode && (
-          <aside>
+          <aside className="a4-floating-rail glass-regular">
             <div className="row">
               <strong>页面 · {doc.pages.length}</strong>
               <div className="row-actions">
@@ -3178,7 +3102,7 @@ function App() {
                     M("overview");
                   }}
                 />
-                <Btn name="关闭导航" icon={X} onClick={() => R(false)} />
+                <Btn name="关闭导航" icon={X} onClick={() => { R(false); chrome.setLeftDrawerOpen(false); }} />
               </div>
             </div>
             <div className="rail-tabs">
@@ -3288,6 +3212,7 @@ function App() {
         <div
           className="stage"
           ref={area}
+          onScroll={() => refreshChromePosition(n => n + 1)}
           onPointerDown={() => {
             O(false);
             setShapeMenu(false);
@@ -3315,11 +3240,11 @@ function App() {
               touchAction:
                 prefs.penOnly || tool === "hand" ? "pan-x pan-y" : "none",
             }}
-            onPointerDown={start}
-            onPointerMove={drag}
-            onPointerUp={end}
-            onPointerCancel={end}
-            onLostPointerCapture={end}
+            onPointerDown={e => { start(e); if (gesture.current && ['pen','touch'].includes(e.pointerType)) { document.documentElement.dataset.writing = 'true'; chrome.setPalmAvoidanceActive(e.clientY >= innerHeight - 80); } else if (!gesture.current) { document.documentElement.dataset.writing = 'false'; chrome.setPalmAvoidanceActive(false); } }}
+            onPointerMove={e => { drag(e); if (document.documentElement.dataset.writing === 'true') chrome.setPalmAvoidanceActive(e.clientY >= innerHeight - 80); }}
+            onPointerUp={e => { end(e); document.documentElement.dataset.writing = 'false'; chrome.setPalmAvoidanceActive(false); }}
+            onPointerCancel={e => { end(e); document.documentElement.dataset.writing = 'false'; chrome.setPalmAvoidanceActive(false); }}
+            onLostPointerCapture={e => { end(e); document.documentElement.dataset.writing = 'false'; chrome.setPalmAvoidanceActive(false); }}
             onDoubleClick={(e) => {
               if (isReadOnlyCollab()) return;
               const [x, y] = point(e);
@@ -3560,44 +3485,20 @@ function App() {
                 onPointerDown={(e) => e.stopPropagation()}
               >
                 <span>此设备缺少原 PDF 文件，可重新关联恢复清晰背景</span>
-                <label className="relink-btn">
-                  重新关联原 PDF
-                  <input
-                    hidden
-                    type="file"
-                    accept="application/pdf"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = "";
-                      if (!f) return;
-                      const maxN = Math.max(
-                        1,
-                        ...doc.pages
-                          .filter((p) => p.source === missingBanner)
-                          .map((p) => p.n || 1),
-                      );
-                      run(async () => {
-                        await relinkPdf(missingBanner, f, maxN);
-                        setMissingBanner("");
-                        setBgNonce((n) => n + 1);
-                        S("已重新关联 PDF 原件");
-                      });
-                    }}
-                  />
-                </label>
+                <button className="relink-btn" onClick={() => { relinkTarget.current=missingBanner; input.current?.click(); }}>重新关联原 PDF</button>
               </div>
             )}
           </div>
         </div>
         {aiOpen && !focusMode && (
           <aside
-            className="orca-a4-dock"
+            className="orca-a4-dock glass-regular"
             data-orca-dock={orcaDock}
             aria-label="Orca AI 工作台"
           >
             <WorkspacePanel
               open={aiOpen}
-              onClose={() => setAiOpen(false)}
+              onClose={() => { setAiOpen(false); chrome.setRightDrawerOpen(false); }}
               adapter={a4Adapter}
               isDark={isDarkTheme}
               dock={orcaDock}
@@ -3726,10 +3627,10 @@ function App() {
         const latex = target?.customData?.mathObjectV2?.latex || target?.customData?.excalimath_latex;
         const close = fn => () => { setCtxMenu(null); fn(); };
         const labels = { formula: "LaTeX 公式", geogebra: "GeoGebra 构造", text: "文本对象", graph: "函数图像", object: "页面元素", blank: "页面快捷操作" };
-        return <div className="a4-ctx-menu" style={{left:ctxMenu.x,top:ctxMenu.y}} onPointerDown={e => e.stopPropagation()}>
+        return <div className="a4-ctx-menu glass-regular" style={{left:ctxMenu.x,top:ctxMenu.y}} onPointerDown={e => e.stopPropagation()}>
           <div className="a4-ctx-head">{labels[kind]}</div>
           {kind === "formula" && <>{!readOnly && <><button disabled={target.locked} onClick={close(() => edit(target))}>编辑公式</button><button onClick={close(() => { const spec = latexToGeoGebra(latex); if (spec.ok) setGeoSession({ item:null, plot:{expr:spec.expr,commands:spec.commands,latex} }); else S(spec.error || "无法转换此公式"); })}>发送到 GeoGebra 绘制函数</button></>}
-          <button onClick={close(() => navigator.clipboard?.writeText(latex))}>复制 LaTeX</button>{!readOnly && <>{calcReady && <><button onClick={close(() => openCalc({expr:latex,op:/=|<|>/.test(latex)?"solve":"simplify"}))}>SymPy 计算</button><button onClick={close(() => openCalc({expr:latex,op:"verify"}))}>等价验证</button></>}<button onClick={close(() => setAiOpen(true))}>打开 Orca AI</button></>}</>}
+          <button onClick={close(() => navigator.clipboard?.writeText(latex))}>复制 LaTeX</button>{!readOnly && <>{calcReady && <><button onClick={close(() => openCalc({expr:latex,op:/=|<|>/.test(latex)?"solve":"simplify"}))}>SymPy 计算</button><button onClick={close(() => openCalc({expr:latex,op:"verify"}))}>等价验证</button></>}<button onClick={close(() => { setAiOpen(true); chrome.setRightDrawerOpen(true); })}>打开 Orca AI</button></>}</>}
           {!readOnly && kind === "geogebra" && <><button disabled={target.locked} onClick={close(() => setGeoSession({item:target}))}>编辑 GeoGebra 构造</button><button onClick={close(async () => { try { await saveCustomTemplate({name:"A4模板 " + new Date().toLocaleTimeString("zh-CN",{hour12:false}),category:"我的模板",b64:target.customData.geogebra.b64,mode:target.customData.geogebra.mode || "classic"}); S("已保存到 GeoGebra 常用模板库"); } catch { S("保存模板失败"); } })}>存为常用 .ggb 模板</button></>}
           {!readOnly && kind === "text" && <><button disabled={target.locked} onClick={close(() => setTextEditor({x:target.x,y:target.y,value:target.text || "",target,fontSize:target.fontSize || 20,color:target.strokeColor || prefs.pen}))}>编辑文本</button><button onClick={close(() => navigator.clipboard?.writeText(target.text || ""))}>复制文本</button></>}
           {!readOnly && kind === "graph" && <button disabled={target.locked} onClick={close(() => { try { setGraphModal({config:JSON.parse(target.customData.excalimath_graph_config),target}); } catch { S("无法读取函数图像配置"); } })}>编辑函数图像</button>}
@@ -3737,180 +3638,6 @@ function App() {
           {!readOnly && kind === "blank" && <><button onClick={close(() => setFormulaEdit({initial:"",target:null}))}>插入数学公式</button><button onClick={close(() => setMer("pad"))}>手写转 LaTeX (OCR)</button><button onClick={close(() => setGeoSession({item:null}))}>打开 GeoGebra</button><button onClick={close(() => setTextEditor({x:Math.max(8,Math.min(pw-180,ctxMenu.pageX)),y:Math.max(8,Math.min(ph-44,ctxMenu.pageY)),value:"",target:null,fontSize:20,color:prefs.pen}))}>插入文本</button><hr /><button onClick={close(() => add())}>新建下一页</button></>}
         </div>;
       })()}
-
-      {focusMode && (
-        <div className="a4-focus-pill">
-          <Btn name="钢笔" icon={PenLine} on={tool === "pen"} onClick={() => select("pen")} />
-          <Btn name="荧光笔" icon={Highlighter} on={tool === "marker"} onClick={() => select("marker")} />
-          <Btn name="局部擦" icon={Eraser} on={tool === "pixel"} onClick={() => select("pixel")} />
-          <Btn name="撤销" icon={Undo2} disabled={!history.current.undo.length} onClick={() => undo()} />
-          <Btn name="重做" icon={Redo2} disabled={!history.current.redo.length} onClick={() => undo(true)} />
-          <Btn name="退出专注" icon={Minimize2} onClick={() => setFocusMode(false)}>
-            <span>退出专注</span>
-          </Btn>
-        </div>
-      )}
-
-      {!focusMode && (
-      <footer>
-        <span className="save">A4　{status}</span>
-        <div className="group">
-          <Btn
-            name="上一页"
-            icon={ChevronLeft}
-            disabled={!idx}
-            onClick={() => go(doc.pages[idx - 1])}
-          />
-          <button type="button" onClick={() => R(!rail)}>
-            {idx + 1} / {doc.pages.length}
-          </button>
-          <Btn
-            name="下一页"
-            icon={ChevronRight}
-            disabled={idx === doc.pages.length - 1}
-            onClick={() => go(doc.pages[idx + 1])}
-          />
-          <Btn
-            name="书签"
-            icon={Bookmark}
-            on={!!page.star}
-            onClick={() => change({ star: !page.star })}
-          />
-          <Btn name="插页" icon={Plus} onClick={() => add()} />
-          <Btn
-            name="缩小视图"
-            icon={ZoomOut}
-            onClick={() => setUserZoom((z) => Math.max(0.4, z * 0.85))}
-          />
-          <button
-            type="button"
-            className="zoom-reset"
-            title="重置缩放"
-            onClick={() => {
-              F("page");
-              setUserZoom(1);
-            }}
-          >
-            {Math.round(scale * 100)}%
-          </button>
-          <Btn
-            name="放大视图"
-            icon={ZoomIn}
-            onClick={() => setUserZoom((z) => Math.min(4, z * 1.15))}
-          />
-          <Btn
-            name="适宽"
-            icon={MoveHorizontal}
-            on={fit === "width"}
-            onClick={() => {
-              F(fit === "page" ? "width" : "page");
-              setUserZoom(1);
-            }}
-          />
-        </div>
-        <div className="group">
-          {sel.length > 0 && (
-            <button
-              type="button"
-              aria-pressed={noSnap}
-              onClick={() => pauseSnap(!noSnap)}
-            >
-              {noSnap ? "恢复吸附" : "暂停吸附"}
-            </button>
-          )}
-          {sel.length > 0 && !sel.some((e) => e.locked) && (
-            <Btn
-              name="删除选区"
-              icon={Trash2}
-              onClick={() =>
-                change({ items: page.items.filter((e) => !ids.includes(e.id)) })
-              }
-            />
-          )}
-          <Btn
-            name="插入公式"
-            icon={SquareFunction}
-            onClick={() => setFormulaEdit({ initial: "", target: null })}
-          />
-          {calcReady && (
-            <Btn
-              name="SymPy 计算"
-              icon={Calculator}
-              onClick={() => {
-                const latex =
-                  sel.length === 1 ? sel[0]?.customData?.excalimath_latex : "";
-                openCalc(
-                  latex
-                    ? {
-                        expr: latex,
-                        op: latex.includes("aligned") ? "steps" : "simplify",
-                      }
-                    : null,
-                );
-              }}
-            />
-          )}
-          {geoOrigin && (
-            <Btn
-              name={geoSel ? "编辑构造" : "GeoGebra"}
-              icon={Compass}
-              onClick={() => setGeoSession({ item: geoSel || null })}
-            />
-          )}
-          {collabReady && (
-            <Btn
-              name="实时协作"
-              icon={Users}
-              on={collabState.active}
-              onClick={() => M(modal === "collab" ? "" : "collab")}
-            >
-              {collabState.active ? `协作(${collabState.peers || 1})` : ""}
-            </Btn>
-          )}
-          <Btn
-            name="Orca AI"
-            icon={Bot}
-            on={aiOpen}
-            onClick={() => setAiOpen((v) => !v)}
-          />
-          {sel.length === 1 && sel[0].customData?.excalimath_latex ? (
-            <Btn
-              name="编辑公式"
-              icon={SquareFunction}
-              onClick={() => edit(sel[0])}
-            >
-              编辑公式
-            </Btn>
-          ) : graphSel ? (
-            <Btn
-              name="编辑函数"
-              icon={ChartSpline}
-              onClick={() => {
-                try {
-                  setGraphModal({
-                    config: JSON.parse(graphSel.customData.excalimath_graph_config),
-                    target: graphSel,
-                  });
-                } catch {}
-              }}
-            >
-              编辑函数
-            </Btn>
-          ) : (
-            <Btn
-              name={sel.length ? "转公式" : "手写识别"}
-              onClick={recognize}
-              icon={ScanLine}
-            >
-              {sel.length ? "转公式" : "手写识别"}
-            </Btn>
-          )}
-        </div>
-        <span className="size">
-          {Math.round(pw / mm)} × {Math.round(ph / mm)} mm
-        </span>
-      </footer>
-      )}
 
       {mer && (
         <Mer
@@ -4072,7 +3799,7 @@ function App() {
         </div>
       )}
 
-      {geoOrigin && (geoSession || geoSel) && (
+      {geoOrigin && (geoSession || geoSel || geoWarm) && (
         <Suspense fallback={null}>
           <GeoAdapter
             geoOrigin={geoOrigin}
@@ -4798,7 +4525,7 @@ function App() {
         </Suspense>
       )}
 
-      {v2SettingsOpen && <div className="mb-v2-hub-backdrop"><div className="mb-v2-hub-modal"><SettingsPanel mode="a4" onClose={() => setV2SettingsOpen(false)} onOpenDataHub={(t) => { setV2SettingsOpen(false); setDataHubTab(t); }} onOpenAi={() => { setV2SettingsOpen(false); setAiOpen(true); }} onOpenOrcaDockChange={setOrcaDock} /></div></div>}
+      {v2SettingsOpen && <div className="mb-v2-hub-backdrop"><div className="mb-v2-hub-modal"><SettingsPanel mode="a4" onClose={() => setV2SettingsOpen(false)} onOpenDataHub={(t) => { setV2SettingsOpen(false); setDataHubTab(t); }} onOpenAi={() => { setV2SettingsOpen(false); setAiOpen(true); chrome.setRightDrawerOpen(true); }} onOpenOrcaDockChange={setOrcaDock} /></div></div>}
 
       {busy && (
         <div className="veil">
@@ -4815,4 +4542,4 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("app")).render(<App />);
+createRoot(document.getElementById("app")).render(<StudioChromeProvider mode="a4"><App /></StudioChromeProvider>);

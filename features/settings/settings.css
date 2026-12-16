@@ -156,3 +156,16 @@ body.mb[data-night="true"] .mb-settings button:not([role="tab"]) {
 .mb-settings .mb-ocr-segment button[aria-pressed="true"] { background:#2065ce; border-color:#2065ce; color:white; }
 :root[data-theme="dark"] .mb-settings .mb-ocr-segment button[aria-pressed="true"], body.mb[data-night="true"] .mb-settings .mb-ocr-segment button[aria-pressed="true"] { background:#326ed2; border-color:#326ed2; color:white; }
 .mb-ocr-panel p { margin:0; }
+
+/* Opaque inset groups inside the elevated settings surface. */
+.mb-settings { background: var(--bg-grouped, #f2f2f7); border-radius: 20px; padding: 14px; }
+.mb-settings [role="tabpanel"] > label, .mb-settings [role="tabpanel"] > p,
+.mb-settings .mb-ocr-panel { background: var(--bg-cell, #fff); border-radius: 14px; padding: 12px; margin: 0; }
+.mb-settings .mb-ocr-panel { border: 0; }
+.mb-settings .mb-ocr-panel > strong, .mb-settings header { font-size: 13px; font-weight: 600; }
+.mb-settings .mb-ocr-actions button:first-child,
+.mb-settings .mb-ocr-segment button[aria-pressed="true"],
+:root[data-theme="dark"] .mb-settings .mb-ocr-segment button[aria-pressed="true"],
+body.mb[data-night="true"] .mb-settings .mb-ocr-segment button[aria-pressed="true"] { background: var(--accent-fill, #0071ec); border-color: var(--accent-fill, #0071ec); color: #fff; }
+.mb-settings .mb-ocr-actions button:first-child:hover { filter: brightness(.9); }
+:root[data-theme="dark"] .mb-settings, body.mb[data-night="true"] .mb-settings { --bg-grouped: #141b27; --bg-cell: #243045; }

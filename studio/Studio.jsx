@@ -62,7 +62,7 @@ import { plugins, validate, card as objectCard } from "../sdk/core";
 import { storeFile } from "../sdk/media";
 import { GeoTool } from "../src/geo/GeoTool";
 import StatusPill from "../core/StatusPill";
-import { setSaveSyncStatus } from "../core/status";
+import { setSaveSyncStatus, getStatusSnapshot, subscribeStatus } from "../core/status";
 import { getFlags } from "../core/flags";
 import { getV2Db } from "../core/db";
 import { createRevision } from "../core/history";
@@ -79,6 +79,24 @@ import { initOfflineServiceWorker } from "../core/offline";
 import { broadcastTabMessage, subscribeTabMessages } from "../features/sync/tabs";
 import { importOfficialExcalidraw as restoreOfficialExcalidraw } from "../features/math/excalidrawExport";
 import "./tokens.css";
+import "../src/design-system";
+import { createExcalidrawAdapter } from "../src/adapters/excalidrawAdapter";
+import { StudioChromeProvider, useStudioChrome } from "../src/chrome/StudioChromeProvider";
+import { TopIslands } from "../src/chrome/TopIslands";
+import { FloatingToolDock } from "../src/chrome/FloatingToolDock";
+import { CornerStatusPills } from "../src/chrome/CornerStatusPills";
+import { FocusCapsule } from "../src/chrome/FocusCapsule";
+import { SelectionContextBar } from "../src/chrome/SelectionContextBar";
+import { BrushPaperPopover } from "../src/chrome/popovers/BrushPaperPopover";
+import { ToolboxPopover } from "../src/chrome/popovers/ToolboxPopover";
+import { InsertPopover } from "../src/chrome/popovers/InsertPopover";
+import { MoreMenuPopover } from "../src/chrome/popovers/MoreMenuPopover";
+import { EraserSubPopover, SelectSubPopover, ShapesSubPopover } from "../src/chrome/popovers/ToolSubPopovers";
+import { DraggableHudShell } from "../src/chrome/huds/DraggableHudShell";
+import { FloatingDrawerShell } from "../src/chrome/drawers/FloatingDrawerShell";
+import { ElevatedSheetShell } from "../src/chrome/sheets/ElevatedSheetShell";
+import "../src/chrome/chrome.css";
+import "../src/chrome/overlays.css";
 import "./work.css";
 const list = {
   selection: [MousePointer2, "选择", "V"],
@@ -208,7 +226,43 @@ export class Guard extends React.Component {
     );
   }
 }
-export default function Studio({
+function PanelShell({panel,show,title,close,children}) {
+ if (!show) return <div style={{display:'none'}}>{children}</div>;
+ if (panel === 'notes') return <FloatingDrawerShell side="left" title={title} onClose={close}>{children}</FloatingDrawerShell>;
+ if (panel === 'settings') return <ElevatedSheetShell open title={title} onClose={close}>{children}</ElevatedSheetShell>;
+ return <DraggableHudShell title={title} onClose={close}>{children}</DraggableHudShell>;
+}
+function SpatialChrome({adapter,api,info,panel,setPanel,aiOpen,setAiOpen,openMer,launchCalc,setMenu}) {
+ const c=useStudioChrome(); const [writing,setWriting]=useState(false);
+ useEffect(()=>subscribeStatus(()=>setStatusVersion(v=>v+1)),[]); const [,setStatusVersion]=useState(0);
+ const selection=adapter.getSelection(), state=api.getAppState(), pen=c.penSlots[c.activePenIndex];
+ const close=()=>c.setActivePopover(null);
+ useEffect(()=>{ const down=e=>{if(!e.target.closest?.('#root') || !['pen','touch'].includes(e.pointerType))return;document.documentElement.dataset.writing='true';setWriting(true);if(c.dockPosition==='bottom' && e.clientY>=innerHeight-80)c.setPalmAvoidanceActive(true);};const end=()=>{delete document.documentElement.dataset.writing;setWriting(false);c.setPalmAvoidanceActive(false)};window.addEventListener('pointerdown',down,true);window.addEventListener('pointerup',end,true);window.addEventListener('pointercancel',end,true);return()=>{window.removeEventListener('pointerdown',down,true);window.removeEventListener('pointerup',end,true);window.removeEventListener('pointercancel',end,true);end()};},[c.dockPosition]);
+ const prevLeft=React.useRef(c.leftDrawerOpen), prevRight=React.useRef(c.rightDrawerOpen);
+ useEffect(()=>{if(prevLeft.current!==c.leftDrawerOpen){prevLeft.current=c.leftDrawerOpen;setPanel(c.leftDrawerOpen?'notes':'');}},[c.leftDrawerOpen]);
+ useEffect(()=>{if(prevRight.current!==c.rightDrawerOpen){prevRight.current=c.rightDrawerOpen;setAiOpen(c.rightDrawerOpen);}},[c.rightDrawerOpen]);
+ useEffect(()=>{const open=panel==='notes';prevLeft.current=open;c.setLeftDrawerOpen(open)},[panel]);
+ useEffect(()=>{prevRight.current=aiOpen;c.setRightDrawerOpen(aiOpen)},[aiOpen]);
+ const act=(id)=>{const map={ai:'ai-explain',ggb:'ggb-plot',copy:'duplicate',pauseSnap:'suspend-snap'};if(id==='edit'){const el=api.getSceneElements().find(e=>state.selectedElementIds?.[e.id]);if(selection.kind==='formula' && el){setPanel('equation');window.dispatchEvent(new CustomEvent('mb-edit-formula',{detail:{elementId:el.id,expr:selection.payload?.latex}}));}else if(selection.kind==='geogebra')adapter.onOpenGgb?.();}else if(id==='verify')launchCalc(selection.payload?.latex,'verify');else if(id==='copyLatex')navigator.clipboard?.writeText(selection.payload?.latex||'');else if(id==='template'){const e=api.getSceneElements().find(e=>state.selectedElementIds?.[e.id]);if(e?.customData?.geogebra?.b64)saveCustomTemplate({name:'画布模板 '+new Date().toLocaleTimeString('zh-CN'),category:'我的模板',b64:e.customData.geogebra.b64,mode:e.customData.geogebra.mode||'classic'});}else if(id==='more'){const b=selection.boundsViewport;const el=api.getSceneElements().find(e=>state.selectedElementIds?.[e.id]);if(el) {const kind=selection.kind==='formula'?'formula':selection.kind==='geogebra'?'geogebra':selection.kind==='interactive'?'interactive':'ink_or_image';setMenu({x:Math.max(8,Math.min(innerWidth-236,b.x)),y:Math.max(12,Math.min(innerHeight-495,b.y)),hit:el,kind,expr:selection.payload?.latex});}}else adapter.runSelectionAction(map[id]||id)};
+ const more=id=>{close();if(id==='dock')c.setDockPosition(c.dockPosition==='bottom'?'top':'bottom');else if(id==='hand')c.setHandPreference(c.handPreference==='right'?'left':'right');else if(id==='transparency')c.setReducedTransparency(!c.reducedTransparency);else if(id==='settings')setPanel('settings');else if(id==='history')adapter.onOpenVersionHistory?.();else if(id==='new'){if(location.hash.startsWith('#room='))alert('协作房间中无法新建本地画布');else createBoard(api,{}).catch(err=>alert(String(err)));}else if(id==='grid')adapter.setBackgroundOrPaper({showGrid:!state.gridSize});else if(id==='snap')adapter.setBackgroundOrPaper({snapToObjects:!state.objectsSnapModeEnabled});else if(id==='readonly')api.updateScene({appState:{viewModeEnabled:!state.viewModeEnabled}});else if(id==='statistics')api.updateScene({appState:{stats:{...(state.stats||{}),open:!state.stats?.open}}});else if(id==='theme')api.updateScene({appState:{theme:state.theme==='dark'?'light':'dark'}});else {const m={open:'open-file',find:'find',commands:'command-palette',reset:'reset',png:'export-png',export:'export-excalidraw',import:'import-excalidraw',pdf:'export-pdf'};if(m[id])adapter.openNativeAction(m[id]);else if(id==='help')menu('help-menu-item');}};
+ const change=(key,value)=>{if(['background','grid','snap'].includes(key))adapter.setBackgroundOrPaper(key==='background'?{bgColor:value}:key==='grid'?{showGrid:value}:{snapToObjects:value});else if(['width','pressure','smoothing'].includes(key)){const next=c.penSlots.map((p,i)=>i===c.activePenIndex?{...p,[key]:key==='smoothing'?(value?0.5:0):value}:p);c.setPenSlots(next);adapter.applyPenPreset(next[c.activePenIndex]);}};
+ const pop={onClose:close,dockPosition:c.dockPosition};
+ return <><TopIslands adapter={adapter}/><FloatingToolDock adapter={adapter} activeTool={{selection:'select',freedraw:'pen'}[info.tool]||info.tool}/><CornerStatusPills adapter={adapter} stats={`${info.count||0} 个元素`}/><FocusCapsule adapter={adapter}/>
+ {!writing && selection.kind!=='none' && selection.boundsViewport && <SelectionContextBar mode="infinite" locked={selection.locked} selection={{type:selection.kind,count:selection.count,boundsViewport:{left:selection.boundsViewport.x,top:selection.boundsViewport.y,right:selection.boundsViewport.x+selection.boundsViewport.width,bottom:selection.boundsViewport.y+selection.boundsViewport.height}}} onAction={act}/>}
+ <div className={'spatial-popover-anchor '+c.dockPosition}>
+ <BrushPaperPopover {...pop} open={c.activePopover==='brush-paper'} mode="infinite" color={pen.color} width={pen.width} pressure={pen.pressure} smoothing={!!pen.smoothing} palmRejection={true} rulerGuides={false} grid={!!state.gridSize} snap={!!state.objectsSnapModeEnabled} background={state.viewBackgroundColor||'#ffffff'} paper="空白" onChange={change} onOpenProperties={()=>{close();adapter.openNativeAction('toggle-native-inspector')}}/>
+ <ToolboxPopover {...pop} open={c.activePopover==='toolbox'} pinned={c.pinnedToolboxIds} onOpen={id=>{close();adapter.onOpenToolboxItem?.(id)}} onTogglePin={id=>c.setPinnedToolboxIds(c.pinnedToolboxIds.includes(id)?c.pinnedToolboxIds.filter(x=>x!==id):[...c.pinnedToolboxIds,id])}/>
+ <InsertPopover {...pop} open={c.activePopover==='insert'} mode="infinite" onAction={id=>{close();if(id==='embed')document.querySelector('.mo-add')?.click();else if(id==='batch')window.dispatchEvent(new Event('smart-layout'));else adapter.setActiveTool(id)}}/>
+ <MoreMenuPopover {...pop} open={c.activePopover==='more'} onAction={more}/>
+ <EraserSubPopover {...pop} open={c.activePopover==='eraser-sub'} onAction={id=>{close();if(id==='clear')adapter.openNativeAction('reset');else adapter.setActiveTool('eraser')}}/>
+ <SelectSubPopover {...pop} open={c.activePopover==='select-sub'} onAction={()=>{close();adapter.setActiveTool('select')}}/>
+ <ShapesSubPopover {...pop} open={c.activePopover==='shapes-sub'} onAction={id=>{close();adapter.setActiveTool(id)}}/>
+ <ShapesSubPopover {...pop} open={c.activePopover==='tools-custom'} onAction={id=>{close();adapter.setActiveTool(id)}}/>
+ </div></>;
+}
+
+export default function Studio(props) { return <StudioChromeProvider><StudioInner {...props} /></StudioChromeProvider>; }
+function StudioInner({
   api,
   t,
   activeTab,
@@ -222,6 +276,7 @@ export default function Studio({
   setGeo,
   children,
 }) {
+  const chrome = useStudioChrome();
   const mode = 0, // preserve the original drawing layout and pins
     [layouts, setLayouts] = usePref("layout", {}),
     [recent, setRecent] = usePref("recent", []),
@@ -630,14 +685,14 @@ export default function Studio({
     b.dataset.geo = String(geo);
     b.dataset.orcaDock = String(aiOpen && !focus && !geo && !compact ? orcaDock : "right");
     for (const [n, v] of Object.entries({
-      rail: pad,
-      lw,
+      rail: 0,
+      lw: 0,
       rw,
-      aiw,
-      reserved: Math.max(0, Math.min(rw, width - pad - lw - aiw - 1200)),
+      aiw: 0,
+      reserved: 0,
       bh,
-      top: focus || geo ? 0 : small ? 48 : 56,
-      bottom: focus || geo ? 0 : compact ? 52 : 28,
+      top: 0,
+      bottom: 0,
     }))
       b.style.setProperty("--" + n, v + "px");
     requestAnimationFrame(() => api.refresh());
@@ -1026,6 +1081,21 @@ export default function Studio({
     if (native(".collab-button")) native(".collab-button").click();
     else menu("collab-button");
   };
+  const spatialAdapter = createExcalidrawAdapter({api, callbacks:{
+    tool:id=>tool(api,id), lockTool:()=>native('[data-testid="toolbar-lock"]')?.click(), library:openBoards, collab, history:()=>setHubTab('history'),
+    formula:()=>update({panel:'equation'}), ocr:()=>openMer('quick'), ggb:()=>document.querySelector('.gg-entry')?.click(),
+    ggbHover:()=>document.querySelector('.gg-entry')?.dispatchEvent(new PointerEvent('pointerover',{bubbles:true})),
+    toolbox:id=>id==='sympy'?launchCalc(selectedFormula()):update({panel:id}), ai:()=>setAiOpen(true), align:()=>window.dispatchEvent(new Event('smart-layout')),
+    duplicate:()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'d',code:'KeyD',ctrlKey:true,bubbles:true})),
+    saveState:()=>getStatusSnapshot().state, mode:target=>{if(target==='a4')location.assign('http://192.168.100.82:5080/'+(location.hostname==='127.0.0.1'?'?local':''))},
+    native:action=>{ const ids={'open-file':'load-button','export-png':'image-export-button','find':'search-menu-button','command-palette':'command-palette-button','reset':'clear-canvas-button'};
+      if(ids[action]) menu(ids[action]); else if(action==='toggle-native-inspector')update({props:!nativeProps});
+      else if(action==='export-excalidraw'){const {json,filename,report}=exportOfficialExcalidraw({title:name,elements:api.getSceneElementsIncludingDeleted(),files:api.getFiles?.()||{},appState:api.getAppState()});setCompatReport(report);const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),15000);}
+      else if(action==='import-excalidraw'){const input=document.createElement('input');input.type='file';input.accept='.excalidraw,application/json';input.onchange=async()=>{try{const f=input.files?.[0];if(!f)return;const data=importOfficialExcalidraw(await f.text());if(Object.values(data.files).length)api.addFiles(Object.values(data.files));api.updateScene({elements:data.elements,captureUpdate:'IMMEDIATELY'});if(data.warnings?.length)alert(data.warnings.join('\n'));}catch(e){alert(String(e))}};input.click();}
+      else if(action==='export-pdf')update({panel:'docs'});
+    },
+    insert:async(type,data)=>{if(type==='latex' && data){const latex=typeof data==='string'?data:data.latex;if(!latex)throw new Error('缺少 LaTeX 内容');await infiniteAdapter.applyOperations([{tool:'insert_formula',args:{latex}}]);}else if(type==='image')tool(api,'image');else if(type==='interactive')document.querySelector('.mo-add')?.click();else throw new Error('当前画布不支持此内容类型的直接插入');}
+  }});
   return (
     <>
       <style>
@@ -1044,85 +1114,9 @@ export default function Studio({
               .join("")
           : ""}
       </style>
+      <SpatialChrome setMenu={setPopup} adapter={spatialAdapter} api={api} info={info} panel={panel} setPanel={p=>update({panel:p})} aiOpen={aiOpen} setAiOpen={setAiOpen} openMer={openMer} launchCalc={launchCalc} />
       {boardLibraryOpen && <BoardLibraryModal api={api} onClose={() => setBoardLibraryOpen(false)} />}
-      {!geo && !focus && (
-        <header className="mb-head">
-          <div className="mb-brand">
-            <button className="mb-board-library-btn" aria-label="画布书架" title="画布书架" onClick={openBoards}><BookOpen size={18}/><span>画布书架</span></button>
-            <Btn
-              only
-              label={rail ? "收起导航" : "展开导航"}
-              i={PanelLeft}
-              onClick={() => setRail(!rail)}
-            />
-            <div className="mb-logo">
-              <svg viewBox="0 0 32 32" width="31" height="31" fill="none">
-                <rect width="32" height="32" rx="9" fill="#2065ce" />
-                <path
-                  d="M6 23 11 9l5 11 5-11 5 14"
-                  stroke="white"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <circle cx="21" cy="9" r="2.6" fill="#b6ddff" />
-              </svg>
-              <b>
-                MathBoard <span>Studio</span>
-              </b>
-            </div>
-          </div>
-          <Switch />
-          <StatusPill
-            compact={small || compact}
-            onClick={() => setHubTab("history")}
-          />
-          <div className="mb-actions">
-            <Objects api={api} />
-            <Btn
-              i={Focus}
-              only
-              label="专注画布"
-              onClick={() => setFocus(true)}
-            />
-            <Btn
-              i={PanelRight}
-              only
-              label="属性面板"
-              title="选择绘图工具或对象后显示属性"
-              disabled={!info.props || compact}
-              active={nativeProps}
-              onClick={() => {
-                if (!compact && info.props) {
-                  setAiOpen(false);
-                  update({ props: !nativeProps });
-                }
-              }}
-            />
-            <Btn
-              i={Bot}
-              label="Orca AI"
-              title="Orca AI 工作台"
-              active={aiOpen}
-              onClick={() => {
-                if (mer || geo) return;
-                setAiOpen((v) => {
-                  const next = !v;
-                  if (next && layout.props !== false) update({ props: false });
-                  return next;
-                });
-              }}
-            />
-            <Btn
-              label="实时协作"
-              title="实时协作..."
-              i={Users}
-              onClick={collab}
-              only={small}
-            />
-          </div>
-        </header>
-      )}
+
 
       {!info.zen &&
         info.count === 0 &&
@@ -1178,49 +1172,7 @@ export default function Studio({
           <Btn label="退出专注" i={Minimize2} onClick={() => setFocus(false)} />
         </div>
       )}
-      <nav
-        className="mb-rail"
-        aria-label="数学教学工具"
-        hidden={!geo && (focus || (!compact && !rail))}
-      >
-        {nav("notes")}
-        {width >= 500 && nav("docs")}
-        {nav("tools")}
-        <hr />
-        {nav("equation")}
-        {nav("calc")}
-        {nav("graph")}
-        <GeoTool board={api} t={t} hidden={!!mer} onActive={setGeo} />
-        <Btn
-          i={ScanLine}
-          label={picked ? "转公式" : "识别"}
-          title="手写板 · Ctrl + Shift + M 识别选区"
-          onClick={() => openMer(picked ? "quick" : "pad")}
-        />
-        {nav("library")}
-        {(width >= 550 || (!compact && width >= 430)) && nav("lab")}
-
-        <div className="mb-space" />
-        {nav("settings")}
-      </nav>
-      {!geo && !focus && !compact && (
-        <footer className="mb-foot">
-          <span>{name}</span>
-          <span>
-            {info.count || 0} 个元素{info.sel ? " · 已选 " + info.sel : ""}
-          </span>
-          <span className="mb-space" />
-          <span>
-            {info.view ? "只读" : shape}
-            {shortcut ? "  ·  " + shortcut : ""}
-          </span>
-          <span>
-            {location.hash.startsWith("#room=")
-              ? "协作房间 · " + info.peers + " 人"
-              : "本机白板"}
-          </span>
-        </footer>
-      )}
+      <div className="spatial-hidden-controls"><GeoTool board={api} t={t} hidden={!!mer} onActive={setGeo} /><Objects api={api} /></div>
       <Guard close={close}>
         <Notebook
           api={api}
@@ -1249,7 +1201,7 @@ export default function Studio({
           api.updateScene({ elements, ...(action === "delete" ? { appState: { selectedElementIds: {} } } : {}) }); setPopup(null);
         };
         const url = hit.customData?.mathObject?.video?.canonicalUrl || hit.customData?.mathObject?.url;
-        return <div className="calc-menu" style={{ left: popup.x, top: popup.y }}>
+        return <div className="calc-menu glass-regular" style={{ left: popup.x, top: popup.y }}>
           <div className="calc-menu-head">{{ formula: "LaTeX 公式", geogebra: "GeoGebra 构造", interactive: "交互对象", ink_or_image: "笔迹 / 图片" }[kind]}{hit.locked && <span>已锁定</span>}</div>
           {kind === "formula" && <>
             <button onClick={() => { setPopup(null); update({ panel: "equation" }); window.dispatchEvent(new CustomEvent("mb-edit-formula", { detail: { elementId: hit.id, expr: popup.expr } })); }}>编辑公式 <kbd>双击</kbd></button>
@@ -1280,16 +1232,8 @@ export default function Studio({
         </>
       )}
       {panel && (
-        <aside
-          style={show ? undefined : { display: "none" }}
-          className="mb-pane"
-          key={panel}
-          aria-label={panelTitle}
-        >
-          <Grip
-            edge={compact ? "bottom" : "left"}
-            change={(v) => update(compact ? { height: v } : { width: v })}
-          />
+        <PanelShell panel={panel} show={show} title={panelTitle || panel} close={close}>
+          <div className="mb-pane spatial-pane" key={panel} aria-label={panelTitle}>
           <div className="mb-title">
             <b>
               {
@@ -1563,30 +1507,11 @@ export default function Studio({
               )}
             </React.Suspense>
           </Guard>
-        </aside>
+          </div>
+        </PanelShell>
       )}
       {aiOpen && !focus && !geo && (
-        <aside
-          className="orca-dock"
-          data-orca-dock={orcaDock}
-          aria-label="Orca AI 工作台"
-        >
-          {!compact && orcaDock !== "split" && (
-            <div
-              className="orca-grip"
-              role="separator"
-              aria-label="拖动调整 AI 面板宽度"
-              onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-              onPointerMove={(e) => {
-                if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-                setAiWidth(
-                  orcaDock === "left"
-                    ? e.clientX - pad - lw
-                    : innerWidth - e.clientX,
-                );
-              }}
-            />
-          )}
+        <FloatingDrawerShell side="right" title="Orca AI" onClose={() => setAiOpen(false)}>
           <WorkspacePanel
             open={aiOpen}
             onClose={() => setAiOpen(false)}
@@ -1595,10 +1520,10 @@ export default function Studio({
             dock={orcaDock}
             onDockChange={setOrcaDock}
           />
-        </aside>
+        </FloatingDrawerShell>
       )}
       {hubTab && (
-        <WorkspaceDataHub
+        <ElevatedSheetShell open title="数据与历史" onClose={() => setHubTab(null)}><WorkspaceDataHub
           initialTab={hubTab}
           documentId="infinite-board-main"
           activePageId="infinite-canvas"
@@ -1651,7 +1576,7 @@ export default function Studio({
             api.updateScene({ elements: items, captureUpdate: "IMMEDIATELY" });
           }}
           onClose={() => setHubTab(null)}
-        />
+        /></ElevatedSheetShell>
       )}
     </>
   );

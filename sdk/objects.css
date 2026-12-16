@@ -304,3 +304,37 @@
 .mo-bar .mo-actions .mo-danger { color: #b92e3d; border-color: #edc9cd; background: #fff2f3; }
 .mo-more small { display: block; width: auto; padding: 10px 0 0; font-size: 11px; line-height: 1.45; }
 @media (prefers-color-scheme: dark) { .mo-bar > button:first-child, .mo-bar > button:first-child[aria-pressed="true"] { color: #bccae2; } .mo-bar .mo-actions .mo-danger { color: #ff9da8; border-color: #713b47; background: #482b35; } }
+
+/* Media toolbar and its grouped menu use separate surfaces. */
+.mo-bar {
+  backdrop-filter: blur(12px) saturate(1.4);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  background: linear-gradient(180deg, rgba(15, 23, 42, .56), rgba(15, 23, 42, .42));
+  border: 1px solid rgba(255, 255, 255, .24);
+  color: #fff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+}
+.mo-bar > button, .mo-bar > button:first-child { background: #172033; color: #fff; }
+.mo-bar > button:hover, .mo-bar > button:first-child:hover { background: #303b50; color: #fff; }
+.mo-bar > button[aria-pressed="true"], .mo-bar > button:first-child[aria-pressed="true"] {
+  background: var(--accent-fill, #0071ec); color: #fff;
+}
+.mo-more {
+  color: var(--ink, #192534);
+  background: var(--glass-bg, rgba(248, 250, 253, .94));
+  border: 1px solid var(--rule, rgba(255, 255, 255, .7));
+  border-radius: 20px;
+  backdrop-filter: blur(28px) saturate(1.85);
+  -webkit-backdrop-filter: blur(28px) saturate(1.85);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, .2), inset 0 1px rgba(255, 255, 255, .65);
+}
+.mo-more .mo-section h3 { color: var(--mute, #586980); font-size: 13px; font-weight: 600; }
+.mo-bar .mo-more button { color: inherit; }
+.mo-bar .mo-actions button { background: var(--bg-cell, #fff); border-radius: 999px; }
+.mo-bar .mo-more button:hover { background: var(--soft, #e8f0fe); }
+.mo-bar .mo-actions .mo-danger { color: #a51e30; background: #fff2f3; border-color: #edc9cd; }
+:root[data-theme="dark"] .mo-more, body.mb[data-night="true"] .mo-more {
+  --ink: #e4ebfa; --mute: #aab8ce; --bg-cell: #243045; --soft: #34445b;
+  background: rgba(29, 37, 51, .96); border-color: #46536a;
+}
+:root[data-theme="dark"] .mo-bar .mo-actions .mo-danger, body.mb[data-night="true"] .mo-bar .mo-actions .mo-danger { color: #ffb4bd; background: #482b35; border-color: #713b47; }

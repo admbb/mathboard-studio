@@ -1259,3 +1259,36 @@ button[aria-pressed="true"], button.current { background:#e8f0fe; color:#1552bc;
 :root[data-theme="dark"] .a4-ctx-menu hr { border-color:#344359; }
 :root[data-theme="dark"] .a4-ctx-menu button.danger { color:#f87171; }
 :root[data-theme="dark"] .a4-ctx-menu button.danger:hover:not(:disabled) { background:#482c37; }
+
+/* Edge-to-edge A4 stage and floating chrome */
+html, body, #app { width: 100%; height: 100%; overflow-x: hidden; }
+.a4-root { width: 100vw; max-width: 100%; }
+.a4-root .workspace { width: 100%; height: 100%; flex: 1 1 auto; min-width: 0; padding: 0; gap: 0; }
+.a4-root .stage { width: 100%; height: 100%; padding: 76px 14px 104px; min-width: 0; }
+.a4-root .workspace > .a4-floating-rail,
+.a4-root .workspace > .orca-a4-dock { position: fixed; top: 76px; bottom: 104px; z-index: 110; margin: 0; border-radius: 26px; max-width: calc(100vw - 24px); }
+.a4-root .workspace > .a4-floating-rail { left: 12px; width: min(280px, calc(100vw - 24px)); }
+.a4-root .workspace > .orca-a4-dock { right: 12px; left: auto; width: min(390px, calc(100vw - 24px)); min-width: 0; }
+.a4-native-objects > .mo-add { position: fixed; width: 1px; height: 1px; min-width: 0; min-height: 0; padding: 0; overflow: hidden; opacity: 0; pointer-events: none; }
+.a4-popover-anchor { position: fixed; z-index: 120; width: 0; height: 0; }
+.a4-popover-anchor .chrome-popover { position: absolute; }
+.a4-popover-anchor.a4-popover-top { top: 70px; right: 12px; }
+.a4-popover-anchor.a4-popover-top .chrome-popover { top: 0; bottom: auto; right: 0; }
+.a4-popover-anchor.a4-popover-dock { left: 50%; bottom: 76px; }
+.a4-popover-anchor.a4-popover-dock .chrome-popover { left: 50%; transform: translateX(-50%); bottom: 0; }
+.a4-popover-anchor.a4-popover-dock.top { top: 124px; bottom: auto; }
+.a4-popover-anchor.a4-popover-dock.top .chrome-popover { top: 0; bottom: auto; }
+.a4-root .lg-dock { overflow-x: auto; }
+.a4-root .mb-v2-latex-toast { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 150; max-width: calc(100vw - 16px); }
+@media (max-width: 767px) { .a4-root .stage { padding-top: 120px; } .a4-popover-anchor.a4-popover-top { top: 116px; } .a4-popover-anchor.a4-popover-dock.top { top: 168px; } }
+.a4-root .lg-ink-slot::before { content: none; }
+.a4-root .lg-dock { left: 50%; }
+.a4-root .lg-zoom-pill, .a4-root .lg-page-pill { bottom: 78px; }
+@media (max-width: 767px) { .a4-root .lg-zoom-pill, .a4-root .lg-page-pill { bottom: 72px; } }
+.a4-root > .veil, .a4-root > .mb-v2-hub-backdrop { z-index: 2000; }
+.a4-root > .settings { z-index: 130; }
+@media (max-width: 767px) {
+  .a4-root .lg-zoom-pill button, .a4-root .lg-page-pill button { min-width: 30px; padding: 2px; font-size: 12px; }
+  .a4-root .lg-zoom-pill, .a4-root .lg-page-pill { gap: 0; padding: 2px; font-size: 12px; }
+  .a4-root .lg-pen-box .lg-ink-slot:not(.active) { display: inline-grid; }
+}
