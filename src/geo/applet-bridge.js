@@ -173,15 +173,24 @@
         document.head.appendChild(s);
       }
       if (!api) return;
+      if (action === "reset") {
+        api.reset();
+        if (typeof source === "string" && source) api.setBase64(source);
+        resize();
+        send("ready", { version: api.getVersion(), count: api.getObjectNumber(), reused: true });
+      }
+      if (action === "resize") resize();
       if (action === "plot") {
-        const expr = ev.data.expr;
-        if (
-          typeof expr !== "string" ||
-          expr.length > 500 ||
-          !/^(?:sin|cos|tan|exp|ln|abs|sqrt|pi|[ x0-9+*/^().-])+$/.test(expr) ||
-          !api.evalCommand("f(x)=" + expr)
-        )
-          throw Error("函数无法绘制，请检查表达式。");
+        const commands = ev.data.commands, expr = ev.data.expr;
+        const safe = (s) => typeof s === "string" && s.length <= 500 &&
+          !/(__proto__|constructor|prototype|[;{}\[\]"'\x60\\$])/i.test(s) &&
+          /^(?:[a-zA-Z]\w*\(x\)\s*=\s*)?(?:sin|cos|tan|cot|sec|csc|asin|acos|atan|exp|ln|log|abs|sqrt|cbrt|pi|e|[xy 0-9+*/^().,=-])+$/.test(s);
+        let success = false;
+        if (commands !== undefined) {
+          if (!Array.isArray(commands) || commands.length > 8 || !commands.length || !commands.every(safe)) throw Error("函数无法绘制，请检查表达式。");
+          for (const command of commands) if (api.evalCommand(command)) success = true;
+        } else if (safe(expr)) success = !!api.evalCommand(expr.includes("=") ? expr : "f(x)=" + expr);
+        if (!success) throw Error("函数无法绘制，请检查表达式。");
       }
       if (action === "template") {
         const list = {

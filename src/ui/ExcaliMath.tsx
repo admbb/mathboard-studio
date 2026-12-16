@@ -35,7 +35,8 @@ import {
   createMathObject,
   writeMathObjectToCustomData,
 } from "../../features/math/service";
-import { detectPastedLatex } from "../../features/math/latexDetect";
+import { parsePastedLatexBlocks } from "../../features/math/latexDetect";
+import { renderLatexToSvg } from "../plugins/equation/renderer";
 import type { EquationInsertMeta } from "./EquationPanel";
 
 export type ActiveTab = "equation" | "graph" | "library" | null;
@@ -475,7 +476,7 @@ export function ExcaliMath({
   }, [geo, mer, excalidrawAPI]);
 
   const [view, changeView] = useState("visual");
-  const [pastePrompt, setPastePrompt] = useState<string | null>(null);
+  const [pastePrompt, setPastePrompt] = useState<{ count: number; firstLatex: string; firstId: string; insertedIds: string[]; raw: string; x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (!excalidrawAPI) return;
@@ -495,7 +496,7 @@ export function ExcaliMath({
       }
     };
     const onDblClick = (e: MouseEvent) => {
-      if (!(e.target as HTMLElement)?.closest?.("#root canvas")) return;
+      if (!(e.target as HTMLElement)?.closest?.("#root canvas, #root .excalidraw__canvas")) return;
       const s = excalidrawAPI.getAppState();
       const x = (e.clientX - s.offsetLeft) / s.zoom.value - s.scrollX;
       const y = (e.clientY - s.offsetTop) / s.zoom.value - s.scrollY;
@@ -509,7 +510,7 @@ export function ExcaliMath({
           const c = Math.cos(o.angle);
           const k = Math.sin(o.angle);
           return (
-            !o.locked &&
+            !o.isDeleted && !o.locked &&
             (o.customData?.excalimath_latex || o.customData?.mathObjectV2?.latex) &&
             Math.abs(dx * c + dy * k) <= o.width / 2 &&
             Math.abs(dy * c - dx * k) <= o.height / 2
@@ -517,8 +518,9 @@ export function ExcaliMath({
         });
       if (!hit) return;
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       editingElementIdRef.current = hit.id;
+      excalidrawAPI.updateScene({ appState: { selectedElementIds: { [hit.id]: true } } });
       const tex =
         hit.customData?.mathObjectV2?.latex || hit.customData?.excalimath_latex;
       setEditingLatex(tex);
@@ -527,16 +529,33 @@ export function ExcaliMath({
         new CustomEvent("mb-open-panel", { detail: { panel: "equation" } }),
       );
     };
+    const textElement = (text: string, x: number, y: number, color: string) => {
+      const lines = text.split("\n");
+      return { id: Math.random().toString(36).slice(2) + Date.now(), type: "text", x, y, width: Math.max(20, ...lines.map(line => line.length * 20)), height: Math.max(25, lines.length * 25), angle: 0, strokeColor: color, backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 1, strokeStyle: "solid", roughness: 1, opacity: 100, groupIds: [], frameId: null, index: null, roundness: null, seed: Math.floor(Math.random()*100000), version: 1, versionNonce: Math.floor(Math.random()*100000), isDeleted: false, boundElements: null, updated: Date.now(), link: null, locked: false, text, originalText: text, fontSize: 20, fontFamily: 1, textAlign: "left", verticalAlign: "top", containerId: null, lineHeight: 1.25, autoResize: true };
+    };
     const onPaste = (e: ClipboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest?.("input,textarea,math-field,[contenteditable=true]")) {
-        return;
+      if ((e.target as HTMLElement)?.closest?.("input,textarea,math-field,[contenteditable=true]") || e.clipboardData?.files?.length) return;
+      const parsed = parsePastedLatexBlocks(e.clipboardData?.getData("text/plain") || "");
+      if (!parsed.matched || !parsed.mathCount) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      const state = excalidrawAPI.getAppState(); const color = state.currentItemStrokeColor || "#1e1e1e";
+      const x = state.width / (2 * state.zoom.value) - state.scrollX; let y = state.height / (2 * state.zoom.value) - state.scrollY; const startY = y;
+      const added: any[] = []; const files: any[] = []; let firstId = "", firstLatex = "";
+      for (const block of parsed.blocks) {
+        let item: any;
+        if (block.kind === "math") try {
+          const r = renderLatexToSvg(block.content);
+          const result = createImageElement({ ...r, x, y, metadata: writeMathObjectToCustomData(createMathObject(block.content), { excalimath_color: color }) as ExcalimathMetadata });
+          item = result.element; files.push(result.fileEntry); knownFileIdsRef.current.add(result.fileId);
+          if (!firstId) { firstId = item.id; firstLatex = block.content; }
+        } catch {}
+        if (!item) item = textElement(block.kind === "math" ? block.raw : block.content, x, y, color);
+        added.push(item); y += item.height + 18;
       }
-      const txt = e.clipboardData?.getData("text/plain") || "";
-      const det = detectPastedLatex(txt);
-      if (det.matched) {
-        setPastePrompt(det.latex);
-      }
+      if (files.length) excalidrawAPI.addFiles(files);
+      excalidrawAPI.updateScene({ elements: [...excalidrawAPI.getSceneElementsIncludingDeleted(), ...added], appState: { selectedElementIds: Object.fromEntries(added.map(item => [item.id, true])) }, captureUpdate: "IMMEDIATELY" }); emitSave();
+      setPastePrompt({ count: parsed.mathCount, firstLatex, firstId, insertedIds: added.map(item => item.id), raw: parsed.raw, x, y: startY });
+      setTimeout(() => setPastePrompt(null), 8000);
     };
     const onShortcut = (e: KeyboardEvent) => {
       if (
@@ -558,15 +577,15 @@ export function ExcaliMath({
     };
     window.addEventListener("mb-edit-formula", onEditReq);
     window.addEventListener("dblclick", onDblClick, true);
-    window.addEventListener("paste", onPaste);
+    window.addEventListener("paste", onPaste, true);
     window.addEventListener("keydown", onShortcut, true);
     return () => {
       window.removeEventListener("mb-edit-formula", onEditReq);
       window.removeEventListener("dblclick", onDblClick, true);
-      window.removeEventListener("paste", onPaste);
+      window.removeEventListener("paste", onPaste, true);
       window.removeEventListener("keydown", onShortcut, true);
     };
-  }, [excalidrawAPI, switchTab]);
+  }, [excalidrawAPI, switchTab, emitSave]);
 
   return (
     <>
@@ -675,28 +694,10 @@ export function ExcaliMath({
       )}
       {pastePrompt && (
         <div className="mb-v2-latex-toast" role="status">
-          <span>检测到 LaTeX 公式，是否在公式编辑器中打开？</span>
-          <button
-            type="button"
-            onClick={() => {
-              editingElementIdRef.current = null;
-              setEditingLatex(pastePrompt);
-              setActiveTab("equation");
-              window.dispatchEvent(
-                new CustomEvent("mb-open-panel", { detail: { panel: "equation" } }),
-              );
-              setPastePrompt(null);
-            }}
-          >
-            打开编辑
-          </button>
-          <button
-            type="button"
-            className="ghost"
-            onClick={() => setPastePrompt(null)}
-          >
-            忽略
-          </button>
+          <span>已自动转换 {pastePrompt.count} 个 LaTeX 公式</span>
+          <button type="button" onClick={() => { if (!pastePrompt.firstId) return; editingElementIdRef.current = pastePrompt.firstId; excalidrawAPI.updateScene({ appState: { selectedElementIds: { [pastePrompt.firstId]: true } } }); setEditingLatex(pastePrompt.firstLatex); setActiveTab("equation"); window.dispatchEvent(new CustomEvent("mb-open-panel", { detail: { panel: "equation" } })); setPastePrompt(null); }}>编辑公式</button>
+          <button type="button" onClick={() => { const state = excalidrawAPI.getAppState(); const lines = pastePrompt.raw.split("\n"); const item = { id: Math.random().toString(36).slice(2) + Date.now(), type: "text", x: pastePrompt.x, y: pastePrompt.y, width: Math.max(20, ...lines.map(line => line.length * 20)), height: Math.max(25, lines.length * 25), angle: 0, strokeColor: state.currentItemStrokeColor || "#1e1e1e", backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 1, strokeStyle: "solid", roughness: 1, opacity: 100, groupIds: [], frameId: null, index: null, roundness: null, seed: 1, version: 1, versionNonce: Math.floor(Math.random()*100000), isDeleted: false, boundElements: null, updated: Date.now(), link: null, locked: false, text: pastePrompt.raw, originalText: pastePrompt.raw, fontSize: 20, fontFamily: 1, textAlign: "left", verticalAlign: "top", containerId: null, lineHeight: 1.25, autoResize: true }; excalidrawAPI.updateScene({ elements: [...excalidrawAPI.getSceneElementsIncludingDeleted().filter((el: any) => !pastePrompt.insertedIds.includes(el.id)), item], appState: { selectedElementIds: { [item.id]: true } }, captureUpdate: "IMMEDIATELY" }); emitSave(); setPastePrompt(null); }}>还原为纯文本</button>
+          <button type="button" onClick={() => setPastePrompt(null)}>关闭</button>
         </div>
       )}
     </>

@@ -1,3 +1,4 @@
+import { latexToGeoGebra } from "../features/math/latexToGeoGebra";
 import SettingsPanel from "../features/settings/SettingsPanel";
 import { DragSnap, paintGuides } from "../layout/snap";
 import { prefs as layoutPrefs, blockId } from "../layout/engine";
@@ -107,7 +108,7 @@ import {
   createMathObject,
   writeMathObjectToCustomData,
 } from "../features/math/service";
-import { detectPastedLatex } from "../features/math/latexDetect";
+import { parsePastedLatexBlocks } from "../features/math/latexDetect";
 import {
   exportOfficialExcalidraw,
   importOfficialExcalidraw,
@@ -1088,17 +1089,32 @@ function App() {
 
   useEffect(() => {
     const onPaste = (e) => {
-      const t = e.target;
-      if (t?.closest?.("input,textarea,math-field,[contenteditable=true]")) return;
-      const txt = e.clipboardData?.getData("text/plain") || "";
-      const det = detectPastedLatex(txt);
-      if (det.matched) {
-        setPasteLatexPrompt(det.latex);
+      if (e.target?.closest?.("input,textarea,math-field,[contenteditable=true]") || e.clipboardData?.files?.length || modal || formulaEdit || graphModal || geoSession || isReadOnlyCollab() || !page) return;
+      const parsed = parsePastedLatexBlocks(e.clipboardData?.getData("text/plain") || "");
+      if (!parsed.matched || !parsed.mathCount) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      let y = Math.min(ph - 80, Math.max(80, ...page.items.map(i => (i.y || 0) + (i.height || 0) + 18)));
+      const created = []; let first = null;
+      for (const block of parsed.blocks) {
+        let item;
+        if (block.kind === "math") {
+          try {
+            const r = formula(block.content), k = Math.min(1, (pw - 128) / r.width, (ph - 48) / r.height);
+            const width = r.width * k, height = r.height * k;
+            const { element, fileEntry } = createImageElement({ svg: r.svg, width, height, x: 64, y: Math.max(0, Math.min(ph - height, y)), metadata: writeMathObjectToCustomData(createMathObject(block.content)) });
+            item = { ...element, url: fileEntry.dataURL }; if (!first) first = item;
+          } catch {}
+        }
+        if (!item) item = makeTextElement(64, Math.max(0, Math.min(ph - 30, y)), block.kind === "math" ? block.raw : block.content, { fontSize: 20, strokeColor: prefs.pen });
+        created.push(item); y += item.height + 18;
       }
+      change({ items: [...page.items, ...created] }, created.map(i => i.id));
+      setPasteLatexPrompt({ count: parsed.mathCount, first });
+      setTimeout(() => setPasteLatexPrompt(null), 8000);
     };
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
-  }, []);
+    window.addEventListener("paste", onPaste, true);
+    return () => window.removeEventListener("paste", onPaste, true);
+  });
 
   // Persist user writing preferences
   useEffect(() => {
@@ -1725,7 +1741,7 @@ function App() {
       y: old?.y ?? (ph - height) / 2,
       metadata,
     });
-    const e = { ...element, url: directUrl || fileEntry.dataURL };
+    const e = { ...element, ...(old ? { id: old.id, index: old.index, groupIds: old.groupIds, angle: old.angle, version: (old.version || 0) + 1 } : {}), url: directUrl || fileEntry.dataURL };
     e.x = Math.max(0, Math.min(e.x, pw - e.width));
     e.y = Math.max(0, Math.min(e.y, ph - e.height));
     change(
@@ -3300,7 +3316,7 @@ function App() {
                 y,
                 (i) =>
                   i.type === "text" ||
-                  !!i.customData?.excalimath_latex ||
+                  !!i.customData?.excalimath_latex || !!i.customData?.mathObjectV2?.latex ||
                   i.customData?.excalimath_type === "graph" ||
                   !!i.customData?.geogebra,
               );
@@ -3321,7 +3337,7 @@ function App() {
                     target: hit,
                   });
                 } catch {}
-              } else if (hit.customData?.excalimath_latex && !hit.locked) {
+              } else if ((hit.customData?.excalimath_latex || hit.customData?.mathObjectV2?.latex) && !hit.locked) {
                 edit(hit);
               } else if (hit.customData?.geogebra && geoOrigin) {
                 setGeoSession({ item: hit });
@@ -3329,12 +3345,12 @@ function App() {
             }}
             onContextMenu={(e) => {
               const [x, y] = point(e);
-              const hit = hitTestItem(x, y, (i) => !!i.customData?.excalimath_latex);
+              const hit = hitTestItem(x, y, (i) => !!(i.customData?.excalimath_latex || i.customData?.mathObjectV2?.latex));
               if (!hit) return;
               e.preventDefault();
               setCtxMenu({
                 x: Math.min(innerWidth - 190, e.clientX),
-                y: Math.min(innerHeight - 130, e.clientY),
+                y: Math.min(innerHeight - 200, e.clientY),
                 item: hit,
               });
             }}
@@ -3715,12 +3731,14 @@ function App() {
           >
             编辑公式
           </button>
+          <button type="button" onClick={() => { const latex = ctxMenu.item?.customData?.mathObjectV2?.latex || ctxMenu.item?.customData?.excalimath_latex; const spec = latexToGeoGebra(latex); setCtxMenu(null); if (spec.ok) setGeoSession({ item: null, plot: { expr: spec.expr, commands: spec.commands, latex } }); else S(spec.error || "无法转换此公式"); }}>发送到 GeoGebra 绘制函数</button>
+          <button type="button" onClick={() => { const latex = ctxMenu.item?.customData?.mathObjectV2?.latex || ctxMenu.item?.customData?.excalimath_latex; navigator.clipboard?.writeText(latex); setCtxMenu(null); }}>复制 LaTeX</button>
           {calcReady && (
             <>
               <button
                 type="button"
                 onClick={() => {
-                  const latex = ctxMenu.item.customData.excalimath_latex;
+                  const latex = ctxMenu.item.customData.mathObjectV2?.latex || ctxMenu.item.customData.excalimath_latex;
                   setCtxMenu(null);
                   openCalc({
                     expr: latex,
@@ -3733,7 +3751,7 @@ function App() {
               <button
                 type="button"
                 onClick={() => {
-                  const latex = ctxMenu.item.customData.excalimath_latex;
+                  const latex = ctxMenu.item.customData.mathObjectV2?.latex || ctxMenu.item.customData.excalimath_latex;
                   setCtxMenu(null);
                   openCalc({ expr: latex, op: "verify" });
                 }}
@@ -4718,22 +4736,22 @@ function App() {
 
       {pasteLatexPrompt && (
         <div className="mb-v2-latex-toast" role="status">
-          <span>检测到 LaTeX 公式，是否在公式编辑器中打开？</span>
+          <span>已自动转换 {pasteLatexPrompt.count} 个 LaTeX 公式</span>
           <button
             type="button"
             onClick={() => {
-              setFormulaEdit({ initial: pasteLatexPrompt, target: null });
+              if (pasteLatexPrompt.first) edit(pasteLatexPrompt.first);
               setPasteLatexPrompt(null);
             }}
           >
-            打开编辑
+            编辑公式
           </button>
           <button
             type="button"
             className="ghost"
             onClick={() => setPasteLatexPrompt(null)}
           >
-            忽略
+            关闭
           </button>
         </div>
       )}

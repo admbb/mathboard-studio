@@ -1,3 +1,4 @@
+import { latexToGeoGebra } from "../features/math/latexToGeoGebra";
 import BoardLibraryModal from "../features/library/BoardLibraryModal";
 import { ensureInitialBoard, getActiveBoardId, saveBoardFromApi, createBoard } from "../features/library/boards";
 import SettingsPanel from "../features/settings/SettingsPanel";
@@ -357,7 +358,7 @@ export default function Studio({
             c = Math.cos(o.angle),
             k = Math.sin(o.angle);
           return (
-            o.customData?.excalimath_latex &&
+            !o.isDeleted && (o.customData?.excalimath_latex || o.customData?.mathObjectV2?.latex) &&
             Math.abs(dx * c + dy * k) <= o.width / 2 &&
             Math.abs(dy * c - dx * k) <= o.height / 2
           );
@@ -367,7 +368,7 @@ export default function Studio({
       e.stopImmediatePropagation();
       setPopup({
         x: Math.min(innerWidth - 210, e.clientX),
-        y: Math.min(innerHeight - 96, e.clientY),
+        y: Math.min(innerHeight - 170, e.clientY),
         expr: hit.customData?.mathObjectV2?.latex || hit.customData.excalimath_latex,
         elementId: hit.id,
       });
@@ -1239,6 +1240,8 @@ export default function Studio({
           >
             编辑公式
           </button>
+          <button onClick={() => { const spec = latexToGeoGebra(popup.expr); if (spec.ok) window.dispatchEvent(new CustomEvent("mb-plot", { detail: { expr: spec.expr, commands: spec.commands, latex: popup.expr } })); else alert(spec.error || "无法转换此公式"); setPopup(null); }}>发送到 GeoGebra 绘制函数</button>
+          <button onClick={() => { navigator.clipboard?.writeText(popup.expr); setPopup(null); }}>复制 LaTeX</button>
           <button onClick={() => launchCalc(popup.expr)}>SymPy 计算</button>
           <button onClick={() => launchCalc(popup.expr, "verify")}>
             等价验证

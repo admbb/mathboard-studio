@@ -92,9 +92,15 @@ async function handler(
     res.removeHeader("X-Frame-Options");
     res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
     res.setHeader("Referrer-Policy", "no-referrer");
-    const upstream = http.request({ hostname: "127.0.0.1", port: 5003, method: req.method, path: "/" + subpath.split("/").map(encodeURIComponent).join("/") + query, timeout: 10000 }, (up) => {
+    const passGzip = subpath.startsWith("runtime/") && subpath !== "runtime/fonts.css";
+    const headers = {};
+    if (req.headers["if-none-match"]) headers["if-none-match"] = req.headers["if-none-match"];
+    if (passGzip && String(req.headers["accept-encoding"] || "").includes("gzip")) headers["accept-encoding"] = "gzip";
+    const upstream = http.request({ headers, hostname: "127.0.0.1", port: 5003, method: req.method, path: "/" + subpath.split("/").map(encodeURIComponent).join("/") + query, timeout: 10000 }, (up) => {
       if (up.headers["content-type"]) res.setHeader("Content-Type", up.headers["content-type"]);
       if (up.headers["cache-control"]) res.setHeader("Cache-Control", up.headers["cache-control"]);
+      for (const name of ["etag", "vary", "content-encoding"]) if (up.headers[name]) res.setHeader(name, up.headers[name]);
+      if (passGzip && up.headers["content-length"]) res.setHeader("Content-Length", up.headers["content-length"]);
       res.statusCode = up.statusCode || 502;
       if (subpath === "frame.html" && req.method === "GET") {
         const chunks = [];

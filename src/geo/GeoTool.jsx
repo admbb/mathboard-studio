@@ -34,6 +34,12 @@ export function GeoTool({ board, t, hidden, onActive }) {
   }
   const [item, pick] = useState(null),
     [session, open] = useState(null);
+  const cachedSession = useRef(null);
+  if (session) cachedSession.current = session;
+  useEffect(() => {
+    const timer = setTimeout(() => fetch(origin + "/runtime/deployggb.js").catch(() => {}), 2500);
+    return () => clearTimeout(timer);
+  }, []);
   useEffect(() => {
     const update = () => pick(selected(board) || null);
     update();
@@ -100,13 +106,15 @@ export function GeoTool({ board, t, hidden, onActive }) {
         </button>
       )}
       <Dynamic board={board} edit={start} disabled={hidden || !!session} />
-      {session && (
+      {cachedSession.current && (
         <Editor
-          placement={session.placement}
-          plot={session.plot}
+          placement={(session || cachedSession.current).placement}
+          plot={(session || cachedSession.current).plot}
           board={board}
           t={t}
-          item={session.item}
+          item={(session || cachedSession.current).item}
+          active={!!session}
+          session={session || cachedSession.current}
           close={() => {
             open(null);
             onActive(false);
@@ -116,7 +124,7 @@ export function GeoTool({ board, t, hidden, onActive }) {
     </>
   );
 }
-function Editor({ placement, plot, board, t, item, close }) {
+function Editor({ placement, plot, board, t, item, close, active, session }) {
   const old = item?.customData.geogebra;
   const [config, set] = useState({
     mode: plot
@@ -143,6 +151,16 @@ function Editor({ placement, plot, board, t, item, close }) {
     timeout = useRef(null);
   const plotted = useRef(false);
   const triedFallbackRef = useRef(false);
+  const openedOnce = useRef(false);
+  useEffect(() => {
+    if (!active) return;
+    if (!openedOnce.current) { openedOnce.current = true; return; }
+    const nextMode = plot ? "graphing" : Object.hasOwn(modes, old?.mode) ? old.mode : "classic";
+    edit(item); plotted.current = false; E("");
+    if (!win && phase === "ready" && config.mode === nextMode && config.local) {
+      send({ action: "reset", source: old?.b64 || "" });
+    } else reset({ mode: nextMode, local: true, source: old?.b64 });
+  }, [session, active]);
   const ready = phase === "ready",
     disabled = !ready || busy;
   const send = (cmd) =>
@@ -161,8 +179,8 @@ function Editor({ placement, plot, board, t, item, close }) {
     action.current = null;
   };
   const finish = () => {
-    send({ action: "dispose" });
     win?.close();
+    if (win) portal(null);
     pending.current?.close();
     close();
   };
@@ -290,7 +308,7 @@ function Editor({ placement, plot, board, t, item, close }) {
             V(msg.version);
             status("ready");
             if (plot && !plotted.current) {
-              send({ action: "plot", expr: plot });
+              send({ action: "plot", ...(typeof plot === "string" ? { expr: plot } : { expr: plot.expr, commands: plot.commands }) });
               plotted.current = true;
             }
             break;
@@ -344,7 +362,7 @@ function Editor({ placement, plot, board, t, item, close }) {
       clearTimeout(timer);
       owner.removeEventListener("message", listener);
     };
-  }, [config, win]);
+  }, [config, win, session, target]);
   const importFile = async (e) => {
     const f = e.target.files[0];
     e.target.value = "";
@@ -370,6 +388,7 @@ function Editor({ placement, plot, board, t, item, close }) {
     <div
       className={"gg-layer " + layout}
       style={{
+        ...(!active ? { position: "fixed", left: -10000, top: 0, width: 960, height: 640, visibility: "hidden", pointerEvents: "none" } : {}),
         "--bg": t.bg,
         "--muted": t.textMuted,
         "--accent": t.accent,

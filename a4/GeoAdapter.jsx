@@ -104,6 +104,7 @@ function GeoEditorModal({
   ph,
   onCommit,
   onClose,
+  active,
 }) {
   const item = session.item;
   const plot = session.plot;
@@ -133,6 +134,16 @@ function GeoEditorModal({
   const latestItems = useRef(pageItems);
   latestItems.current = pageItems;
 
+  const openedOnce = useRef(false);
+  useEffect(() => {
+    if (!active) return;
+    if (!openedOnce.current) { openedOnce.current = true; return; }
+    const nextMode = plot ? "graphing" : Object.hasOwn(modes, old?.mode) ? old.mode : "classic";
+    edit(item); plotted.current = false; E("");
+    if (phase === "ready" && config.mode === nextMode && config.local) {
+      send({ action: "reset", source: old?.b64 || "" });
+    } else reset({ mode: nextMode, local: true, source: old?.b64 });
+  }, [session, active]);
   const ready = phase === "ready";
   const disabled = !ready || busy;
   const geoTargetOrigin = new URL(geoOrigin).origin;
@@ -157,9 +168,6 @@ function GeoEditorModal({
 
   const finish = () => {
     clearTimeout(timeout.current);
-    try {
-      send({ action: "dispose" });
-    } catch {}
     onClose();
   };
 
@@ -236,7 +244,7 @@ function GeoEditorModal({
             V(msg.version);
             status("ready");
             if (plot && !plotted.current) {
-              send({ action: "plot", expr: plot });
+              send({ action: "plot", ...(typeof plot === "string" ? { expr: plot } : { expr: plot.expr, commands: plot.commands }) });
               plotted.current = true;
             }
             break;
@@ -282,7 +290,7 @@ function GeoEditorModal({
       clearTimeout(timer);
       window.removeEventListener("message", listener);
     };
-  }, [config, geoOrigin, pw, ph, target]);
+  }, [config, geoOrigin, pw, ph, target, session]);
 
   const importFile = async (e) => {
     const f = e.target.files?.[0];
@@ -308,8 +316,9 @@ function GeoEditorModal({
 
   return (
     <div
-      className={"gg-layer " + (full ? "full" : "modal")}
+      className={active ? "gg-layer " + (full ? "full" : "modal") : "gg-warm-host"}
       style={{
+        ...(!active ? { position: "fixed", left: -10000, top: 0, width: 960, height: 640, visibility: "hidden", pointerEvents: "none" } : {}),
         "--bg": "#ffffff",
         "--muted": "#62728a",
         "--accent": "#2065ce",
@@ -443,13 +452,13 @@ function GeoEditorModal({
         )}
 
         <div className="gg-bar">
-          <input
+          {active && <input
             ref={file}
             type="file"
             accept=".ggb"
             hidden
             onChange={importFile}
-          />
+          />}
           <button
             type="button"
             disabled={disabled}
@@ -551,6 +560,12 @@ export default function GeoAdapter({
   onToggleLock,
   onCommit,
 }) {
+  const cachedSession = useRef(null);
+  if (session) cachedSession.current = session;
+  useEffect(() => {
+    const timer = setTimeout(() => fetch(geoOrigin + "/runtime/deployggb.js").catch(() => {}), 2500);
+    return () => clearTimeout(timer);
+  }, [geoOrigin]);
   const [box, setBox] = useState(null);
   const [run, setRun] = useState(null);
   const [full, setFull] = useState(false);
@@ -639,6 +654,8 @@ export default function GeoAdapter({
   async function activate(e, overrideSource = null, local = true) {
     if (local) triedDynamicFallbackRef.current = false;
     if (!e?.customData?.geogebra) return;
+    // The embedded experiment owns the GeoGebra frame while it is active.
+    cachedSession.current = null;
     target.current = e;
     setMsg("正在加载实验…");
     setReady(false);
@@ -803,10 +820,11 @@ export default function GeoAdapter({
 
   return (
     <>
-      {session && (
+      {cachedSession.current && (
         <GeoEditorModal
           geoOrigin={geoOrigin}
-          session={session}
+          session={session || cachedSession.current}
+          active={!!session}
           pageItems={page?.items || []}
           pw={pw}
           ph={ph}
