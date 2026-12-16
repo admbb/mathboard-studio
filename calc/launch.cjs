@@ -3,7 +3,7 @@ const path = require("path"),
 const log = fs.openSync(path.join(__dirname, "startup.log"), "a");
 require("child_process")
   .spawn(
-    path.join(__dirname, ".venv/Scripts/python.exe"),
+    (process.platform === "win32" ? path.join(__dirname, ".venv", "Scripts", "python.exe") : (fs.existsSync(path.join(__dirname, ".venv", "bin", "python3")) ? path.join(__dirname, ".venv", "bin", "python3") : path.join(__dirname, ".venv", "bin", "python"))),
     ["-X", "utf8", "-u", path.join(__dirname, "service.py")],
     {
       cwd: __dirname,

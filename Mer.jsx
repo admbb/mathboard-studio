@@ -180,7 +180,7 @@ export function Mer({
         "已识别 " +
           lines.length +
           " 行 · " +
-          (ocrPref.ocrMode === "online" ? (ocrPref.ocrProvider === "doubao" ? "豆包" : "Gemini") : data.device === "cuda" ? "GPU" : "CPU") +
+          (ocrPref.ocrMode === "online" ? (ocrPref.ocrProvider === "doubao" ? "豆包" : "Gemini") : data.device === "cuda" ? "GPU" : data.device === "mps" ? "Apple GPU (MPS)" : "CPU") +
           " · 请核对符号和分行",
       );
     } catch (e) {

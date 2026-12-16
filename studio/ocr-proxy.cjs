@@ -45,8 +45,8 @@ module.exports = async function ocr(req, res, lanAuthority) {
     if (envRoute === 'startEnvInstall') {
       let size = 0, parts = []; for await (const chunk of req) { size += chunk.length; if (size > 1024) return reply(413, '请求过长'); parts.push(chunk); }
       let value; try { value = size ? JSON.parse(Buffer.concat(parts).toString('utf8')) : {}; } catch { return reply(400, 'JSON 格式错误'); }
-      const variant = value && Object.prototype.hasOwnProperty.call(value, 'variant') ? value.variant : 'cuda';
-      if (variant !== 'cuda' && variant !== 'cpu') return reply(400, '运行环境类型仅支持 cuda 或 cpu');
+      const variant = value && Object.prototype.hasOwnProperty.call(value, 'variant') ? value.variant : undefined;
+      if (variant !== undefined && !['cuda', 'cpu', 'mps'].includes(variant)) return reply(400, '运行环境类型仅支持 cuda、cpu 或 mps');
       return send(200, await modelManager.startEnvInstall(variant));
     }
     return send(200, await modelManager[envRoute]());
