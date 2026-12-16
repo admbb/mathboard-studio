@@ -1,3 +1,4 @@
+import { saveCustomTemplate } from "../src/geo/templates";
 import { latexToGeoGebra } from "../features/math/latexToGeoGebra";
 import SettingsPanel from "../features/settings/SettingsPanel";
 import { DragSnap, paintGuides } from "../layout/snap";
@@ -1533,6 +1534,14 @@ function App() {
     if (rid) collabRef.current?.joinRoom(rid);
   }, [collabReady, !!doc]);
 
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const dismiss = e => { if (!e.target.closest?.(".a4-ctx-menu")) setCtxMenu(null); };
+    const escape = e => { if (e.key === "Escape") setCtxMenu(null); };
+    document.addEventListener("pointerdown", dismiss); document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", escape); };
+  }, [ctxMenu]);
+
   // Watch if current page background failed due to missing PDF
   useEffect(() => {
     if (!page?.source) {
@@ -1875,6 +1884,7 @@ function App() {
   function hitTestItem(x, y, predicate = null) {
     return page.items.findLast(
       (i) =>
+        !i.isDeleted &&
         x >= i.x - 4 &&
         y >= i.y - 4 &&
         x <= i.x + i.width + 4 &&
@@ -3346,15 +3356,9 @@ function App() {
               }
             }}
             onContextMenu={(e) => {
-              const [x, y] = point(e);
-              const hit = hitTestItem(x, y, (i) => !!(i.customData?.excalimath_latex || i.customData?.mathObjectV2?.latex));
-              if (!hit) return;
-              e.preventDefault();
-              setCtxMenu({
-                x: Math.min(innerWidth - 190, e.clientX),
-                y: Math.min(innerHeight - 200, e.clientY),
-                item: hit,
-              });
+              e.preventDefault(); const [x,y] = point(e), hit = hitTestItem(x,y);
+              const kind = !hit ? "blank" : (hit.customData?.excalimath_latex || hit.customData?.mathObjectV2?.latex) ? "formula" : hit.customData?.geogebra?.b64 ? "geogebra" : hit.type === "text" ? "text" : hit.customData?.excalimath_type === "graph" ? "graph" : "object";
+              setCtxMenu({ x: Math.max(8, Math.min(innerWidth - 236, e.clientX)), y: Math.max(8, Math.min(innerHeight - 360, e.clientY)), pageX: x, pageY: y, item: hit, kind });
             }}
           >
             <Page page={page} key={page.id} scale={scale} bgNonce={bgNonce}>
@@ -3717,53 +3721,22 @@ function App() {
         </div>
       )}
 
-      {ctxMenu && (
-        <div
-          className="a4-ctx-menu"
-          style={{ left: ctxMenu.x, top: ctxMenu.y }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              const target = ctxMenu.item;
-              setCtxMenu(null);
-              edit(target);
-            }}
-          >
-            编辑公式
-          </button>
-          <button type="button" onClick={() => { const latex = ctxMenu.item?.customData?.mathObjectV2?.latex || ctxMenu.item?.customData?.excalimath_latex; const spec = latexToGeoGebra(latex); setCtxMenu(null); if (spec.ok) setGeoSession({ item: null, plot: { expr: spec.expr, commands: spec.commands, latex } }); else S(spec.error || "无法转换此公式"); }}>发送到 GeoGebra 绘制函数</button>
-          <button type="button" onClick={() => { const latex = ctxMenu.item?.customData?.mathObjectV2?.latex || ctxMenu.item?.customData?.excalimath_latex; navigator.clipboard?.writeText(latex); setCtxMenu(null); }}>复制 LaTeX</button>
-          {calcReady && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  const latex = ctxMenu.item.customData.mathObjectV2?.latex || ctxMenu.item.customData.excalimath_latex;
-                  setCtxMenu(null);
-                  openCalc({
-                    expr: latex,
-                    op: /=|<|>/.test(latex) ? "solve" : "simplify",
-                  });
-                }}
-              >
-                SymPy 计算
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const latex = ctxMenu.item.customData.mathObjectV2?.latex || ctxMenu.item.customData.excalimath_latex;
-                  setCtxMenu(null);
-                  openCalc({ expr: latex, op: "verify" });
-                }}
-              >
-                等价验证
-              </button>
-            </>
-          )}
-        </div>
-      )}
+      {ctxMenu && (() => {
+        const { item: target, kind } = ctxMenu, readOnly = isReadOnlyCollab();
+        const latex = target?.customData?.mathObjectV2?.latex || target?.customData?.excalimath_latex;
+        const close = fn => () => { setCtxMenu(null); fn(); };
+        const labels = { formula: "LaTeX 公式", geogebra: "GeoGebra 构造", text: "文本对象", graph: "函数图像", object: "页面元素", blank: "页面快捷操作" };
+        return <div className="a4-ctx-menu" style={{left:ctxMenu.x,top:ctxMenu.y}} onPointerDown={e => e.stopPropagation()}>
+          <div className="a4-ctx-head">{labels[kind]}</div>
+          {kind === "formula" && <>{!readOnly && <><button disabled={target.locked} onClick={close(() => edit(target))}>编辑公式</button><button onClick={close(() => { const spec = latexToGeoGebra(latex); if (spec.ok) setGeoSession({ item:null, plot:{expr:spec.expr,commands:spec.commands,latex} }); else S(spec.error || "无法转换此公式"); })}>发送到 GeoGebra 绘制函数</button></>}
+          <button onClick={close(() => navigator.clipboard?.writeText(latex))}>复制 LaTeX</button>{!readOnly && <>{calcReady && <><button onClick={close(() => openCalc({expr:latex,op:/=|<|>/.test(latex)?"solve":"simplify"}))}>SymPy 计算</button><button onClick={close(() => openCalc({expr:latex,op:"verify"}))}>等价验证</button></>}<button onClick={close(() => setAiOpen(true))}>打开 Orca AI</button></>}</>}
+          {!readOnly && kind === "geogebra" && <><button disabled={target.locked} onClick={close(() => setGeoSession({item:target}))}>编辑 GeoGebra 构造</button><button onClick={close(async () => { try { await saveCustomTemplate({name:"A4模板 " + new Date().toLocaleTimeString("zh-CN",{hour12:false}),category:"我的模板",b64:target.customData.geogebra.b64,mode:target.customData.geogebra.mode || "classic"}); S("已保存到 GeoGebra 常用模板库"); } catch { S("保存模板失败"); } })}>存为常用 .ggb 模板</button></>}
+          {!readOnly && kind === "text" && <><button disabled={target.locked} onClick={close(() => setTextEditor({x:target.x,y:target.y,value:target.text || "",target,fontSize:target.fontSize || 20,color:target.strokeColor || prefs.pen}))}>编辑文本</button><button onClick={close(() => navigator.clipboard?.writeText(target.text || ""))}>复制文本</button></>}
+          {!readOnly && kind === "graph" && <button disabled={target.locked} onClick={close(() => { try { setGraphModal({config:JSON.parse(target.customData.excalimath_graph_config),target}); } catch { S("无法读取函数图像配置"); } })}>编辑函数图像</button>}
+          {!readOnly && kind !== "blank" && <><hr /><button onClick={close(() => { const copy={...target,id:uid(),x:Math.max(0,Math.min(pw-target.width,target.x+20)),y:Math.max(0,Math.min(ph-target.height,target.y+20))}; change({items:[...page.items,copy]},[copy.id]); })}>复制副本</button><button onClick={close(() => change({items:page.items.map(i => i.id === target.id ? {...i,locked:!i.locked}:i)}))}>{target.locked ? "解锁":"锁定"}</button><button onClick={close(() => change({items:[...page.items.filter(i => i.id !== target.id),target]}))}>置于顶层</button><button onClick={close(() => change({items:[target,...page.items.filter(i => i.id !== target.id)]}))}>置于底层</button><button className="danger" disabled={target.locked} onClick={close(() => change({items:page.items.filter(i => i.id !== target.id)}))}>删除</button></>}
+          {!readOnly && kind === "blank" && <><button onClick={close(() => setFormulaEdit({initial:"",target:null}))}>插入数学公式</button><button onClick={close(() => setMer("pad"))}>手写转 LaTeX (OCR)</button><button onClick={close(() => setGeoSession({item:null}))}>打开 GeoGebra</button><button onClick={close(() => setTextEditor({x:Math.max(8,Math.min(pw-180,ctxMenu.pageX)),y:Math.max(8,Math.min(ph-44,ctxMenu.pageY)),value:"",target:null,fontSize:20,color:prefs.pen}))}>插入文本</button><hr /><button onClick={close(() => add())}>新建下一页</button></>}
+        </div>;
+      })()}
 
       {focusMode && (
         <div className="a4-focus-pill">

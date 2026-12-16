@@ -1,3 +1,4 @@
+import { saveCustomTemplate } from "../src/geo/templates";
 import { latexToGeoGebra } from "../features/math/latexToGeoGebra";
 import BoardLibraryModal from "../features/library/BoardLibraryModal";
 import { ensureInitialBoard, getActiveBoardId, saveBoardFromApi, createBoard } from "../features/library/boards";
@@ -363,7 +364,7 @@ export default function Studio({
             c = Math.cos(o.angle),
             k = Math.sin(o.angle);
           return (
-            !o.isDeleted && (o.customData?.excalimath_latex || o.customData?.mathObjectV2?.latex) &&
+            !o.isDeleted && (o.customData?.excalimath_latex || o.customData?.mathObjectV2?.latex || o.customData?.geogebra?.b64 || o.customData?.mathObject || o.type === "freedraw" || o.type === "image") &&
             Math.abs(dx * c + dy * k) <= o.width / 2 &&
             Math.abs(dy * c - dx * k) <= o.height / 2
           );
@@ -371,12 +372,9 @@ export default function Studio({
       if (!hit) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      setPopup({
-        x: Math.min(innerWidth - 210, e.clientX),
-        y: Math.min(innerHeight - 170, e.clientY),
-        expr: hit.customData?.mathObjectV2?.latex || hit.customData.excalimath_latex,
-        elementId: hit.id,
-      });
+      const kind = hit.customData?.excalimath_latex || hit.customData?.mathObjectV2?.latex ? "formula" : hit.customData?.geogebra?.b64 ? "geogebra" : hit.customData?.mathObject ? "interactive" : "ink_or_image";
+      if (!s.selectedElementIds?.[hit.id]) api.updateScene({ appState: { selectedElementIds: { [hit.id]: true } } });
+      setPopup({ x: Math.max(8, Math.min(innerWidth - 236, e.clientX)), y: Math.max(12, Math.min(innerHeight - 495, e.clientY)), expr: hit.customData?.excalimath_latex || hit.customData?.mathObjectV2?.latex, elementId: hit.id, hit, kind });
     };
     const dismiss = (e) => {
       if (!e.target.closest?.(".calc-menu")) hide();
@@ -385,11 +383,18 @@ export default function Studio({
       const targetPanel = e.detail?.panel;
       if (targetPanel) update({ panel: targetPanel });
     };
+    const onKey = (e) => { if (e.key === "Escape") hide(); };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("wheel", hide, true);
+    window.addEventListener("scroll", hide, true);
     window.addEventListener("mb-calc", send);
     window.addEventListener("mb-open-panel", onOpenPanel);
     window.addEventListener("contextmenu", menu, true);
     window.addEventListener("pointerdown", dismiss, true);
     return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("wheel", hide, true);
+      window.removeEventListener("scroll", hide, true);
       window.removeEventListener("mb-calc", send);
       window.removeEventListener("mb-open-panel", onOpenPanel);
       window.removeEventListener("contextmenu", menu, true);
@@ -1231,29 +1236,35 @@ export default function Studio({
           side={side}
         />
       </Guard>
-      {popup && (
-        <div className="calc-menu" style={{ left: popup.x, top: popup.y }}>
-          <button
-            onClick={() => {
-              setPopup(null);
-              update({ panel: "equation" });
-              window.dispatchEvent(
-                new CustomEvent("mb-edit-formula", {
-                  detail: { elementId: popup.elementId, expr: popup.expr },
-                }),
-              );
-            }}
-          >
-            编辑公式
-          </button>
-          <button onClick={() => { const spec = latexToGeoGebra(popup.expr); if (spec.ok) window.dispatchEvent(new CustomEvent("mb-plot", { detail: { expr: spec.expr, commands: spec.commands, latex: popup.expr } })); else alert(spec.error || "无法转换此公式"); setPopup(null); }}>发送到 GeoGebra 绘制函数</button>
-          <button onClick={() => { navigator.clipboard?.writeText(popup.expr); setPopup(null); }}>复制 LaTeX</button>
-          <button onClick={() => launchCalc(popup.expr)}>SymPy 计算</button>
-          <button onClick={() => launchCalc(popup.expr, "verify")}>
-            等价验证
-          </button>
-        </div>
-      )}
+      {popup && (() => {
+        const { hit, kind } = popup;
+        const select = () => api.updateScene({ appState: { selectedElementIds: { [hit.id]: true } } });
+        const change = (action) => {
+          let elements = api.getSceneElementsIncludingDeleted().slice();
+          const current = elements.find((el) => el.id === hit.id);
+          if (!current) { setPopup(null); return; }
+          if (action === "copy") elements.push({ ...current, id: crypto.randomUUID(), x: current.x + 24, y: current.y + 24, version: 1, versionNonce: Math.floor(Math.random() * 2147483647), updated: Date.now(), groupIds: [], boundElements: null, frameId: null });
+          else if (action === "top" || action === "bottom") { elements = elements.filter((el) => el.id !== hit.id); if (action === "top") elements.push(current); else elements.unshift(current); }
+          else elements = elements.map((el) => el.id === hit.id ? { ...el, ...(action === "lock" ? { locked: !el.locked } : { isDeleted: true }), version: el.version + 1, versionNonce: Math.floor(Math.random() * 2147483647), updated: Date.now() } : el);
+          api.updateScene({ elements, ...(action === "delete" ? { appState: { selectedElementIds: {} } } : {}) }); setPopup(null);
+        };
+        const url = hit.customData?.mathObject?.video?.canonicalUrl || hit.customData?.mathObject?.url;
+        return <div className="calc-menu" style={{ left: popup.x, top: popup.y }}>
+          <div className="calc-menu-head">{{ formula: "LaTeX 公式", geogebra: "GeoGebra 构造", interactive: "交互对象", ink_or_image: "笔迹 / 图片" }[kind]}{hit.locked && <span>已锁定</span>}</div>
+          {kind === "formula" && <>
+            <button onClick={() => { setPopup(null); update({ panel: "equation" }); window.dispatchEvent(new CustomEvent("mb-edit-formula", { detail: { elementId: hit.id, expr: popup.expr } })); }}>编辑公式 <kbd>双击</kbd></button>
+            <button onClick={() => { const spec = latexToGeoGebra(popup.expr); if (spec.ok) window.dispatchEvent(new CustomEvent("mb-plot", { detail: { expr: spec.expr, commands: spec.commands, latex: popup.expr } })); else alert(spec.error || "无法转换此公式"); setPopup(null); }}>发送到 GeoGebra 绘制函数</button>
+            <button onClick={() => launchCalc(popup.expr)}>SymPy 计算</button><button onClick={() => launchCalc(popup.expr, "verify")}>等价验证</button>
+            <button onClick={() => { navigator.clipboard?.writeText(popup.expr); setPopup(null); }}>复制 LaTeX</button><hr />
+            <button onClick={() => { select(); setAiOpen(true); setPopup(null); }}>Orca AI 讲解</button>
+          </>}
+          {kind === "geogebra" && <><button onClick={() => { select(); setPopup(null); document.querySelector(".gg-entry")?.click(); }}>编辑 GeoGebra 构造</button>
+            <button onClick={async () => { setPopup(null); try { await saveCustomTemplate({ name: "画布模板 " + new Date().toLocaleTimeString("zh-CN", { hour12: false }), category: "我的模板", b64: hit.customData.geogebra.b64, mode: hit.customData.geogebra.mode || "classic" }); alert("已保存为常用模板"); } catch (err) { alert("保存模板失败：" + err.message); } }}>存为常用 .ggb 模板</button></>}
+          {kind === "interactive" && <><button onClick={() => { select(); setPopup(null); }}>编辑 / 交互对象</button>{typeof url === "string" && /^https?:\/\//i.test(url) && <button onClick={() => { window.open(url, "_blank", "noopener,noreferrer"); setPopup(null); }}>外部打开原链接</button>}</>}
+          {kind === "ink_or_image" && <><button onClick={() => { setPopup(null); openMer("quick"); }}>识别为 LaTeX 公式 <kbd>Ctrl+Shift+M</kbd></button><button onClick={() => { setAiOpen(true); setPopup(null); }}>Orca AI 分析</button></>}
+          <hr /><button onClick={() => change("copy")}>复制副本</button><button onClick={() => change("lock")}>{hit.locked ? "解锁" : "锁定"}</button><button onClick={() => change("top")}>置于顶层</button><button onClick={() => change("bottom")}>置于底层</button><button className="danger" disabled={hit.locked} onClick={() => change("delete")}>删除</button>
+        </div>;
+      })()}
       {nativeProps && (
         <>
           <Grip edge="right" change={(right) => update({ right })} />
