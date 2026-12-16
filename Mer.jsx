@@ -51,6 +51,12 @@ export function Mer({
     [tex, T] = useState(""),
     [units, U] = useState(true),
     [tool, D] = useState("crop");
+  const [ocrPref, setOcrPref] = useState(() => { try { const p = JSON.parse(localStorage.getItem("mbs.ocr.pref.v1") || "{}"); return { ocrMode: p.ocrMode === "online" ? "online" : "local", ocrProvider: p.ocrProvider === "gemini" ? "gemini" : "doubao" }; } catch { return { ocrMode: "local", ocrProvider: "doubao" }; } });
+  const [ocrConfig, setOcrConfig] = useState(null), [configOpen, setConfigOpen] = useState(false), [ocrKey, setOcrKey] = useState(""), [ocrModel, setOcrModel] = useState(""), [configMessage, setConfigMessage] = useState("");
+  const updatePref = patch => { const next = { ...ocrPref, ...patch }; setOcrPref(next); try { localStorage.setItem("mbs.ocr.pref.v1", JSON.stringify(next)); } catch {} };
+  useEffect(() => { fetch(endpoint + "/config").then(r => { if (!r.ok) throw Error(); return r.json(); }).then(setOcrConfig).catch(() => setConfigMessage("无法连接 OCR 配置服务")); }, []);
+  useEffect(() => { setOcrModel(ocrConfig?.[ocrPref.ocrProvider]?.model || (ocrPref.ocrProvider === "doubao" ? "doubao-1-5-vision-pro-32k-250115" : "gemini-2.5-flash")); setOcrKey(""); }, [ocrConfig, ocrPref.ocrProvider]);
+  async function saveOcrConfig() { try { const data = { [ocrPref.ocrProvider]: { model: ocrModel, ...(ocrKey ? { apiKey: ocrKey } : {}) } }; const r = await fetch(endpoint + "/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }); if (!r.ok) throw Error("保存失败"); setOcrConfig(await r.json()); setOcrKey(""); setConfigMessage("已保存 OCR 配置"); } catch (e) { setConfigMessage(e.message || "保存失败"); } }
   const show = (c, lines = false, reset = true) => {
     if (!view.current) return;
     if (reset) {
@@ -104,13 +110,14 @@ export function Mer({
     if (!c) return E("请先选择图片或笔迹");
     B(true);
     E("");
-    S("正在识别 " + (rows.length + 1) + " 行…");
+    S(ocrPref.ocrMode === "online" ? "正在通过 " + (ocrPref.ocrProvider === "doubao" ? "豆包" : "Gemini") + " 在线识别…" : "正在识别 " + (rows.length + 1) + " 行…");
     R("");
     T("");
     const ctl = (request.current = new AbortController());
     try {
       const body = await new Promise((ok) => c.toBlob(ok, "image/png"));
       const send = async () => {
+        if (ocrPref.ocrMode === "online") return fetch(endpoint + "/recognize", { method: "POST", body, headers: { "Content-Type": "image/png", "X-Cuts": JSON.stringify(rows), "X-Ocr-Mode": "online", "X-Ocr-Provider": ocrPref.ocrProvider }, signal: ctl.signal });
         if (__OCR_SESSION__ && location.protocol === "https:") {
           return (await import("./studio/ocr-client")).relay(
             __OCR_SESSION__,
@@ -123,13 +130,13 @@ export function Mer({
         return fetch(url + "/recognize", {
           method: "POST",
           body,
-          headers: { "X-Cuts": JSON.stringify(rows) },
+          headers: { "X-Cuts": JSON.stringify(rows), ...(!__OCR_SESSION__ ? { "X-Ocr-Mode": "local" } : {}) },
           signal: ctl.signal,
         });
       };
       if (!body) throw Error("无法读取笔迹图像");
       let resp = await send();
-      for (let i = 0; i < 10 && resp.status === 503; i++) {
+      for (let i = 0; i < 10 && ocrPref.ocrMode === "local" && resp.status === 503; i++) {
         S("正在等待白板主机加载模型…");
         await new Promise((done) => setTimeout(done, 1500));
         if (ctl.signal.aborted) throw new DOMException("已取消", "AbortError");
@@ -141,15 +148,16 @@ export function Mer({
         throw Error("主机识别接口异常（" + resp.status + "），请检查白板服务");
       const data = await resp.json();
       if (!resp.ok) throw Error(data.error || "识别服务异常");
-      const text = data.lines.join("\n").trim();
+      const lines = Array.isArray(data.lines) ? data.lines : [data.latex || ""];
+      const text = lines.join("\n").trim();
       if (!text) throw Error("未识别到公式，请重新选取范围");
       R(text);
       T(normalize(text, units));
       S(
         "已识别 " +
-          data.lines.length +
+          lines.length +
           " 行 · " +
-          (data.device === "cuda" ? "GPU" : "CPU") +
+          (ocrPref.ocrMode === "online" ? (ocrPref.ocrProvider === "doubao" ? "豆包" : "Gemini") : data.device === "cuda" ? "GPU" : "CPU") +
           " · 请核对符号和分行",
       );
     } catch (e) {
@@ -297,6 +305,11 @@ export function Mer({
             关闭
           </button>
         </header>
+        <div className="bar" aria-label="OCR 引擎">
+          {[["local", "本地 OCR"], ["online", "在线 OCR"]].map(([id, label]) => <button key={id} type="button" className={ocrPref.ocrMode === id ? "on" : ""} onClick={() => updatePref({ ocrMode: id })}>{label}</button>)}
+          {ocrPref.ocrMode === "online" && <>{[["doubao", "豆包"], ["gemini", "Gemini"]].map(([id, label]) => <button key={id} type="button" className={ocrPref.ocrProvider === id ? "on" : ""} onClick={() => updatePref({ ocrProvider: id })}>{label}</button>)}<button type="button" onClick={() => setConfigOpen(!configOpen)}>配置 Key</button><small>{ocrConfig?.[ocrPref.ocrProvider]?.configured ? (ocrPref.ocrProvider === "doubao" ? "豆包" : "Gemini") + " · 已配置" : "未配置 API Key"}</small></>}
+        </div>
+        {ocrPref.ocrMode === "online" && configOpen && <div className="bar"><label>API Key <input type="password" value={ocrKey} placeholder={ocrConfig?.[ocrPref.ocrProvider]?.configured ? "已配置 (" + ocrConfig[ocrPref.ocrProvider].maskedKey + ")，留空保持不变" : "输入 API Key"} onChange={e => setOcrKey(e.target.value)} /></label><label>模型 ID <input value={ocrModel} onChange={e => setOcrModel(e.target.value)} /></label><button type="button" onClick={saveOcrConfig}>保存</button><small role="status">{configMessage}</small></div>}
         <div className="bar">
           {[
             ["pick", "选中笔迹或图片"],

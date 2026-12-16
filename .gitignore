@@ -1,2 +1,5 @@
 .orca-bridge/
 .sync-data/
+
+.ocr-config.json
+.ocr-config.json.*.tmp

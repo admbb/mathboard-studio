@@ -150,3 +150,9 @@ body.mb[data-night="true"] .mb-settings button:not([role="tab"]) {
   border-color: #3a4a64;
   color: #e4ebfa;
 }
+
+.mb-ocr-panel { display:flex; flex-direction:column; gap:9px; min-width:0; padding:12px; border:1px solid var(--rule,#cbd5e1); border-radius:10px; }
+.mb-ocr-segment,.mb-ocr-actions { display:flex; flex-wrap:wrap; gap:6px; min-width:0; }
+.mb-settings .mb-ocr-segment button[aria-pressed="true"] { background:#2065ce; border-color:#2065ce; color:white; }
+:root[data-theme="dark"] .mb-settings .mb-ocr-segment button[aria-pressed="true"], body.mb[data-night="true"] .mb-settings .mb-ocr-segment button[aria-pressed="true"] { background:#326ed2; border-color:#326ed2; color:white; }
+.mb-ocr-panel p { margin:0; }

@@ -1,4 +1,5 @@
 const http = require("node:http");
+const online = require("../services/ocr/online.cjs");
 
 // Never forward an arbitrary target or browser cookies.
 module.exports = async function ocr(req, res, lanAuthority) {
@@ -12,7 +13,9 @@ module.exports = async function ocr(req, res, lanAuthority) {
       .end(JSON.stringify({ error }));
   };
   const health = req.url === "/api/ocr/health" && req.method === "GET";
-  if (!health && (req.url !== "/api/ocr/recognize" || req.method !== "POST"))
+  const configGet = req.url === "/api/ocr/config" && req.method === "GET";
+  const configPost = req.url === "/api/ocr/config" && req.method === "POST";
+  if (!health && !configGet && !configPost && (req.url !== "/api/ocr/recognize" || req.method !== "POST"))
     return reply(405, "识别请求格式错误");
   if (
     (!req.socket.encrypted &&
@@ -29,10 +32,25 @@ module.exports = async function ocr(req, res, lanAuthority) {
       (req.headers.host !== "127.0.0.1:5000" ||
         req.socket.remoteAddress !== "127.0.0.1")) ||
     (!health &&
-      req.headers.origin !==
-        (req.socket.encrypted ? "https://" : "http://") + req.headers.host)
+      req.headers.origin !== (req.socket.encrypted ? "https://" : "http://") + req.headers.host &&
+      !(configGet && !req.headers.origin && (req.headers["sec-fetch-site"] === "same-origin" || req.headers.referer === (req.socket.encrypted ? "https://" : "http://") + req.headers.host || (req.headers.referer || "").startsWith((req.socket.encrypted ? "https://" : "http://") + req.headers.host + "/"))))
   )
     return reply(403, "请从白板页面发起识别");
+  const send = (status, data) => { if (!res.writableEnded && !res.destroyed) res.writeHead(status, {"Content-Type":"application/json; charset=utf-8", "Cache-Control":"no-store"}).end(JSON.stringify(data)); };
+  if (configGet) return send(200, online.getPublicConfig());
+  if (configPost) {
+    if (String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== "application/json") return reply(415, "仅支持 JSON 请求");
+    let size = 0, parts = [];
+    try { for await (const chunk of req) { size += chunk.length; if (size > 8192) return reply(413, "请求过长"); parts.push(chunk); } const value = JSON.parse(Buffer.concat(parts).toString("utf8")); return send(200, online.saveConfig(value)); } catch (e) { return reply(e.status || 400, e.status ? e.message : "JSON 格式错误"); }
+  }
+  if (health) {
+    const config = online.getPublicConfig();
+    const localReady = await new Promise(resolve => { const up = http.get({hostname:"127.0.0.1",port:5002,path:"/health"}, r => { r.resume(); resolve(r.statusCode >= 200 && r.statusCode < 300); }); up.setTimeout(1500, () => up.destroy()); up.on("error", () => resolve(false)); });
+    return send(200, {ok:true, mode:config.mode, provider:config.provider, localReady, onlineReady:config[config.provider].configured, config});
+  }
+  const current = online.getPublicConfig();
+  const mode = req.headers["x-ocr-mode"] || current.mode, provider = req.headers["x-ocr-provider"] || current.provider;
+  if (!["local", "online"].includes(mode) || !["doubao", "gemini"].includes(provider)) return reply(400, "识别配置无效");
   let body,
     headers = { origin: "http://127.0.0.1:5000" };
   if (!health) {
@@ -67,6 +85,7 @@ module.exports = async function ocr(req, res, lanAuthority) {
     if (n !== size) return reply(400, "图片传输不完整");
     body = Buffer.concat(parts);
   }
+  if (mode === "online") { try { return send(200, await online.recognizeOnline({imageBuffer:body, provider})); } catch (e) { return reply(e.status || 502, e.status ? e.message : "在线识别服务不可用"); } }
   const up = http.request(
     {
       hostname: "127.0.0.1",

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { getFlags, setFlags, V2FeatureFlags } from "../../core/flags";
 import { getSyncConfig, setSyncConfig, runSyncCycle, SyncConfig } from "../sync/engine";
 import { getV2Db } from "../../core/db";
@@ -6,10 +6,23 @@ import { exportFavoritesJson, importFavoritesJson } from "../math/service";
 import "./settings.css";
 export interface SettingsPanelProps { mode: "a4" | "infinite"; onClose?: () => void; onOpenDataHub?: (tab: "history" | "conflicts" | "offline") => void; onOpenAi?: () => void; onOpenOrcaDockChange?: (dock: "left" | "split" | "right") => void; }
 function readPref<T>(key: string, defaults: T): T { try { return { ...defaults, ...JSON.parse(localStorage.getItem(key) || "{}") }; } catch { return defaults; } }
+type Provider = "doubao" | "gemini";
+type OcrConfig = { mode: "local" | "online"; provider: Provider; doubao: ProviderConfig; gemini: ProviderConfig };
+type ProviderConfig = { configured: boolean; maskedKey: string; model: string; baseUrl: string };
+const ocrDefaults = { doubao: { model: "doubao-1-5-vision-pro-32k-250115", baseUrl: "https://ark.cn-beijing.volces.com/api/v3" }, gemini: { model: "gemini-2.5-flash", baseUrl: "https://generativelanguage.googleapis.com" } };
 export default function SettingsPanel(props: SettingsPanelProps) {
  const [tab, setTab] = useState(0), [flags, updateFlags] = useState(getFlags), [sync, setSync] = useState(getSyncConfig), [message, setMessage] = useState("");
  const [math, setMath] = useState(() => readPref("mbs.math.pref.v1", { renderMode: "display", normalizeUnits: true }));
  const [orca, setOrca] = useState(() => readPref("mbs.orca.pref.v1", { defaultDock: "right", defaultContextScope: "selection" }));
+ const [ocr, setOcr] = useState<{ocrMode: "local" | "online"; ocrProvider: Provider}>(() => readPref("mbs.ocr.pref.v1", { ocrMode: "local", ocrProvider: "doubao" }));
+ const [ocrConfig, setOcrConfig] = useState<OcrConfig | null>(null), [ocrKey, setOcrKey] = useState(""), [ocrModel, setOcrModel] = useState(""), [ocrUrl, setOcrUrl] = useState(""), [ocrStatus, setOcrStatus] = useState("");
+ const fetchJson = async (url: string, init?: RequestInit) => { const r = await fetch(url, init); if (!r.ok) throw new Error("OCR 服务不可用"); return r.json(); };
+ const health = async () => { try { const h = await fetchJson("/api/ocr/health"); const name = h.provider === "gemini" ? "Gemini" : "豆包"; setOcrStatus("本地 OCR: " + (h.localReady ? "就绪" : "未启动") + " · 在线 OCR: " + name + (h.onlineReady ? " 已配置" : " 未配置")); } catch { setOcrStatus("OCR 服务不可用，请检查服务是否启动"); } };
+ useEffect(() => { if (tab !== 0) return; fetchJson("/api/ocr/config").then(setOcrConfig).catch(() => setOcrStatus("OCR 配置服务不可用")); void health(); }, [tab]);
+ useEffect(() => { const c = ocrConfig?.[ocr.ocrProvider] || ocrDefaults[ocr.ocrProvider]; setOcrModel(c.model); setOcrUrl(c.baseUrl); setOcrKey(""); }, [ocrConfig, ocr.ocrProvider]);
+ const postConfig = async (data: object) => fetchJson("/api/ocr/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+ const changeOcr = (patch: Partial<typeof ocr>) => { const next = { ...ocr, ...patch }; setOcr(next); try { localStorage.setItem("mbs.ocr.pref.v1", JSON.stringify(next)); } catch {} void postConfig({ mode: next.ocrMode, provider: next.ocrProvider }).then(setOcrConfig).catch(() => setOcrStatus("OCR 设置未同步到服务器")); };
+ const saveOcr = async () => { try { const c = await postConfig({ mode: ocr.ocrMode, provider: ocr.ocrProvider, [ocr.ocrProvider]: { model: ocrModel, baseUrl: ocrUrl, ...(ocrKey ? { apiKey: ocrKey } : {}) } }); setOcrConfig(c); setOcrKey(""); setOcrStatus("已保存 OCR 配置"); } catch { setOcrStatus("保存 OCR 配置失败"); } };
  const flag = (key: keyof V2FeatureFlags, label: string) => <label className="mb-setting-check"><input type="checkbox" checked={flags[key]} onChange={e => updateFlags(setFlags({ [key]: e.target.checked }))} />{label}</label>;
  const saveMath = (patch: Partial<typeof math>) => { const v = { ...math, ...patch }; setMath(v); localStorage.setItem("mbs.math.pref.v1", JSON.stringify(v)); };
  const saveOrca = (patch: Partial<typeof orca>) => { const v = { ...orca, ...patch }; setOrca(v); localStorage.setItem("mbs.orca.pref.v1", JSON.stringify(v)); };
@@ -18,7 +31,9 @@ export default function SettingsPanel(props: SettingsPanelProps) {
  <div role="tablist" aria-label="设置分类">{["数学公式", "Orca 与 AI", "存储与同步"].map((name, i) => <button type="button" role="tab" aria-selected={tab === i} key={name} onClick={() => setTab(i)}>{name}</button>)}</div>
  {tab === 0 && <div role="tabpanel">{flag("mathliveV2", "启用 MathLive V2")}
  <label>默认渲染模式<select value={math.renderMode} onChange={e => saveMath({ renderMode: e.target.value })}><option value="display">独立公式</option><option value="inline">行内公式</option></select></label>
- <label className="mb-setting-check"><input type="checkbox" checked={math.normalizeUnits} onChange={e => saveMath({ normalizeUnits: e.target.checked })} />单位标准化</label><p>公式识别：local-ocr；计算：sympy-local</p>
+ <label className="mb-setting-check"><input type="checkbox" checked={math.normalizeUnits} onChange={e => saveMath({ normalizeUnits: e.target.checked })} />单位标准化</label><div className="mb-ocr-panel"><strong>公式识别引擎 (OCR)</strong><div className="mb-ocr-segment">{([ ["local", "本地 OCR"], ["online", "在线 OCR"] ] as const).map(([id, label]) => <button type="button" key={id} aria-pressed={ocr.ocrMode === id} onClick={() => changeOcr({ ocrMode: id })}>{label}</button>)}</div>
+ {ocr.ocrMode === "online" && <><div className="mb-ocr-segment">{([ ["doubao", "豆包 (火山方舟)"], ["gemini", "Gemini"] ] as const).map(([id, label]) => <button type="button" key={id} aria-pressed={ocr.ocrProvider === id} onClick={() => changeOcr({ ocrProvider: id })}>{label}</button>)}</div><label>{ocr.ocrProvider === "doubao" ? "豆包 API Key" : "Gemini API Key"}<input type="password" value={ocrKey} placeholder={ocrConfig?.[ocr.ocrProvider]?.configured ? "已配置 (" + ocrConfig[ocr.ocrProvider].maskedKey + ")，留空保持不变" : ocr.ocrProvider === "doubao" ? "输入火山方舟 API Key" : "输入 Gemini API Key"} onChange={e => setOcrKey(e.target.value)} /></label><label>{ocr.ocrProvider === "doubao" ? "模型 / 接入点 ID" : "模型名称"}<input value={ocrModel} onChange={e => setOcrModel(e.target.value)} /></label><label>API 地址<input value={ocrUrl} onChange={e => setOcrUrl(e.target.value)} /></label></>}
+ <div className="mb-ocr-actions"><button type="button" onClick={saveOcr}>保存 OCR 配置</button><button type="button" onClick={health}>检测状态</button></div>{ocrStatus && <p role="status">{ocrStatus}</p>}</div><p>计算：sympy-local</p>
  <button type="button" onClick={() => { const url = URL.createObjectURL(new Blob([exportFavoritesJson()], { type: "application/json" })); const a = document.createElement("a"); a.href = url; a.download = "formula-favorites.json"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }}>导出收藏 JSON</button>
  <button type="button" onClick={() => { const input = document.createElement("input"); input.type = "file"; input.accept = ".json,application/json"; input.onchange = async () => { try { if (input.files?.[0]) { const result = importFavoritesJson(await input.files[0].text()); setMessage(`已导入 ${result.imported} 项`); } } catch (e) { setMessage(String(e)); } }; input.click(); }}>导入收藏 JSON</button></div>}
  {tab === 1 && <div role="tabpanel">{flag("orcaV2", "启用 Orca V2")}<label>默认停靠位置<select value={orca.defaultDock} onChange={e => { const dock = e.target.value as "left" | "split" | "right"; saveOrca({ defaultDock: dock }); props.onOpenOrcaDockChange?.(dock); }}><option value="right">右侧</option><option value="left">左侧</option><option value="split">分屏</option></select></label><label>默认上下文范围<select value={orca.defaultContextScope} onChange={e => saveOrca({ defaultContextScope: e.target.value })}><option value="selection">选区</option><option value="page">页面</option></select></label><button type="button" onClick={props.onOpenAi}>打开 Orca AI 工作台</button></div>}
