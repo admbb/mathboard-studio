@@ -34,32 +34,31 @@ export const SHORT_LINK_HOSTS = new Set([
   "m.tiktok.com",
 ]);
 
-export function extractUrlFromShareText(raw: string): {
-  url: string;
-  hintTitle: string;
-  urls: string[];
-} {
+const VIDEO_HOSTS = ["bilibili.com", "b23.tv", "douyin.com", "iesdouyin.com", "youtube.com", "youtube-nocookie.com", "youtu.be", "tiktok.com", "vimeo.com", "kuaishou.com", "xiaohongshu.com", "xhslink.com", "weixin.qq.com"];
+const URL_CANDIDATES = /(?:https?:\/\/|\/\/|(?:[a-z0-9-]+\.)+[a-z]{2,})[^\s<>"'\x60\u3000-\u303f\uff00-\uffef\[\]{}]*/gi;
+export function normalizeUrlCandidate(raw: string): string | null {
+  let candidate = raw.replace(/[.,;:!?'"\])}>，。！？；：”’】》]+$/g, "");
+  if (/^(?:javascript|data|file|vbscript|blob):/i.test(candidate)) return null;
+  const explicit = /^https?:\/\//i.test(candidate);
+  if (candidate.startsWith("//")) candidate = "https:" + candidate;
+  else if (!explicit) candidate = "https://" + candidate;
+  try {
+    const u = new URL(candidate), host = u.hostname.toLowerCase();
+    if (!['http:', 'https:'].includes(u.protocol) || !host.includes('.') || u.username || u.password || ['localhost','127.0.0.1','192.168.100.82'].includes(host)) return null;
+    const known = VIDEO_HOSTS.some(h => host === h || host.endsWith('.' + h));
+    const ip = /^(?:\d+\.){3}\d+$/.test(host) || host.includes(':');
+    const stream = /\.(?:mp4|m4v|mov|ogv|webm|m3u8?)$/i.test(u.pathname) && !ip && !host.endsWith('.localhost');
+    if (!explicit && !raw.startsWith('//') && !known && !stream) return null;
+    return candidate;
+  } catch { return null; }
+}
+export function extractUrlFromShareText(raw: string): { url: string; hintTitle: string; urls: string[] } {
   const text = String(raw || "").trim();
-  if (!text) return { url: "", hintTitle: "", urls: [] };
-  const match = /https?:\/\/[^\s<>"'`\u3000-\u303f\uff00-\uffef()[\]{}]+/i.exec(text);
-  const url = match
-    ? match[0].replace(/[.,;:!?'"\])}>，。！？；：”’】》]+$/g, "")
-    : text;
+  const matches = [...text.matchAll(URL_CANDIDATES)].filter(m => !m.index || /[\s，。！？：；()\[\]【】]/.test(text[m.index - 1]));
+  const urls = matches.map(m => normalizeUrlCandidate(m[0])).filter((url): url is string => !!url);
   const bracket = /【([^】]{2,80})】/.exec(text)?.[1]?.trim() || "";
-  const prefix = match
-    ? text
-        .slice(0, match.index)
-        .replace(/^\s*[\d.]+\s+[A-Za-z0-9@/_:-]+\s+/, "")
-        .replace(/复制此链接.*$/s, "")
-        .replace(/长按复制.*$/s, "")
-        .trim()
-    : "";
-  const hintTitle = (bracket || prefix)
-    .replace(/[\u0000-\u001f]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 96);
-  const urls = Array.from(text.matchAll(/https?:\/\/[^\s<>"'`\u3000-\u303f\uff00-\uffef()\[\]{}]+/gi), m => m[0].replace(/[.,;:!?'"\])}>，。！？；：”’】》]+$/g, "")).filter(value => { try { const u = new URL(value); return u.hostname.includes(".") && !u.username && !u.password; } catch { return false; } });
+  const prefix = matches.length ? text.slice(0, matches[0].index).replace(/^\s*[\d.]+\s+[A-Za-z0-9@/_:-]+\s+/, "").replace(/复制此链接.*$/s, "").replace(/长按复制.*$/s, "").trim() : "";
+  const hintTitle = (bracket || prefix).replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 96);
   return { url: urls[0] || "", urls, hintTitle };
 }
 

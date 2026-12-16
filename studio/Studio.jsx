@@ -176,15 +176,12 @@ function Grip({ edge, change }) {
   );
 }
 const native = (sel) => document.querySelector("#root " + sel);
-function menu(id) {
-  const hit = () => native('[data-testid="' + id + '"]');
-  if (hit()) return hit().click();
-  native(".main-menu-trigger")?.click();
-  requestAnimationFrame(() => {
-    const e = hit();
-    if (e) e.click();
-  });
+function withNativeMenu(find, action) {
+  const existing = find(); if (existing) { action(existing); return; }
+  const trigger = native('.main-menu-trigger'); if (!trigger) return; trigger.click();
+  const wait = n => requestAnimationFrame(() => { const target = find(); if (target) action(target); else if (n > 1) wait(n - 1); }); wait(2);
 }
+function menu(id) { withNativeMenu(() => native('[data-testid="' + id + '"]'), item => item.click()); }
 function tool(api, id) {
   const radio = native('[data-testid="toolbar-' + id + '"]');
   if (radio) radio.click();
@@ -233,6 +230,13 @@ export default function Studio({
     [aiOpen, setAiOpen] = useState(false),
     [aiWidth, setAiWidth] = usePref("aiWidth", 380),
     [orcaDock, setOrcaDock] = usePref("orcaDock", "right");
+  const [sceneState, setSceneState] = useState(() => api.getAppState());
+  const [language, setLanguage] = useState(() => native('.dropdown-select__language')?.value || localStorage.getItem('i18nextLng') || 'zh-CN');
+  useEffect(() => api.onChange((_elements, state) => setSceneState(state)), [api]);
+  const setAppearance = id => { setTheme(id); api.updateScene({ appState: { theme: id === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : id } }); };
+  const themeButtons = () => <div className="mb-line">{[['light','浅色',Sun],['dark','深色',Moon],['system','系统',Monitor]].map(([id,label,i]) => <Btn key={id} i={i} label={label} active={theme === id} onClick={() => setAppearance(id)} />)}</div>;
+  const backgroundSwatches = () => { const current = (sceneState?.viewBackgroundColor || '#ffffff').toLowerCase(); const update = color => api.updateScene({ appState: { viewBackgroundColor: color } }); return <div className="mb-bg-swatches">{['#ffffff','#f8f9fa','#f5faff','#fffce8','#fdf8f6','#121212'].map(color => <button key={color} type="button" aria-label={'画布背景 ' + color} aria-pressed={current === color} className={current === color ? 'active' : ''} style={{ background: color }} onClick={() => update(color)} />)}<input type="color" aria-label="自定义画布背景" value={/^#[0-9a-f]{6}$/.test(current) ? current : '#ffffff'} onChange={e => update(e.target.value)} /></div>; };
+  const changeLanguage = lang => { const alreadyOpen = !!native('.dropdown-select__language'); withNativeMenu(() => native('.dropdown-select__language'), select => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, lang); select.dispatchEvent(new Event('change', { bubbles: true })); setLanguage(lang); if (!alreadyOpen) native('.main-menu-trigger')?.click(); }); };
   const [boardLibraryOpen, setBoardLibraryOpen] = useState(false);
   useEffect(() => {
     let alive = true, timer, ready = false;
@@ -1317,23 +1321,9 @@ export default function Studio({
                       <Btn label="管理所有无限画布（书架）" i={BookOpen} onClick={openBoards} />
                       <Btn label="新建空白无限画布" i={BookOpen} onClick={() => { if (location.hash.startsWith("#room=")) { alert("协作房间中无法新建本地画布"); return; } createBoard(api, {}).catch(err => alert(String(err))); }} />
                       <h3>{name}</h3>
-                      {[
-                        ["load-button", "打开白板", FolderOpen],
-                        ["json-export-button", "保存白板文件", Download],
-                        ["image-export-button", "导出图片", FileImage],
-                        ["search-menu-button", "查找画布内容", Search],
-                        ["command-palette-button", "命令面板", Keyboard],
-                      ].map(([id, label, icon]) => (
-                        <Btn
-                          key={id}
-                          label={label}
-                          i={icon}
-                          onClick={() => {
-                            close();
-                            menu(id);
-                          }}
-                        />
-                      ))}
+                      <h4>文件与画布操作</h4>
+                      {[['load-button','打开','Ctrl+O'],['json-export-button','保存到...',''],['image-export-button','导出图片...','Ctrl+Shift+E'],['collab-button','实时协作...',''],['command-palette-button','命令面板','Ctrl+/'],['search-menu-button','在画布上查找','Ctrl+F'],['help-menu-item','帮助','?'],['clear-canvas-button','重置画布','']].map(([id,label,shortcut]) => <button type="button" className="mb-menu-row" key={id} onClick={() => { close(); menu(id); }}><span>{label}</span>{shortcut && <kbd>{shortcut}</kbd>}</button>)}
+                      <h4>快速画布外观</h4><div>画布背景</div>{backgroundSwatches()}<div>主题</div>{themeButtons()}
                       <h4>兼容导出与还原</h4>
                       <Btn
                         label="导出官方 .excalidraw (含报告)"
@@ -1517,35 +1507,10 @@ export default function Studio({
                   {panel === "settings" && (
                     <>
                       <h4>外观</h4>
-                      <div className="mb-line">
-                        {[
-                          ["light", "浅色", Sun],
-                          ["dark", "深色", Moon],
-                          ["system", "系统", Monitor],
-                        ].map(([id, label, i]) => (
-                          <Btn
-                            key={id}
-                            i={i}
-                            label={label}
-                            active={theme === id}
-                            onClick={() => {
-                              setTheme(id);
-                              api.updateScene({
-                                appState: {
-                                  theme:
-                                    id === "system"
-                                      ? matchMedia(
-                                          "(prefers-color-scheme: dark)",
-                                        ).matches
-                                        ? "dark"
-                                        : "light"
-                                      : id,
-                                },
-                              });
-                            }}
-                          />
-                        ))}
-                      </div>
+                      {themeButtons()}
+                      <h4>画布背景</h4>{backgroundSwatches()}
+                      <h4>画布偏好</h4><div className="mb-pref-grid">{[['显示网格','gridSize'],['对象吸附','objectsSnapModeEnabled'],['专注禅模式','zenModeEnabled'],['只读浏览','viewModeEnabled'],['画布统计','stats']].map(([label,key]) => { const enabled = key === 'stats' ? !!sceneState?.stats?.open : !!sceneState?.[key]; return <button type="button" key={key} aria-pressed={enabled} className={enabled ? 'active' : ''} onClick={() => { const cur = api.getAppState(); api.updateScene({ appState: key === 'stats' ? { stats: { ...(cur.stats || {}), open: !cur.stats?.open } } : { [key]: key === 'gridSize' ? (cur.gridSize ? null : 20) : !cur[key] } }); }}>{label}</button>; })}</div>
+                      <h4>界面语言</h4><select className="mb-lang-select" aria-label="界面语言" value={language} onChange={e => changeLanguage(e.target.value)}>{[['zh-CN','简体中文'],['zh-TW','繁體中文'],['en','English'],['ja-JP','日本語'],['ko-KR','한국어'],['de-DE','Deutsch'],['fr-FR','Français'],['es-ES','Español']].map(([id,label]) => <option key={id} value={id}>{label}</option>)}</select>
                       <h4>触控习惯</h4>
                       <div className="mb-line">
                         <Btn
