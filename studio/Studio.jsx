@@ -51,6 +51,7 @@ import { freePosition } from "./position";
 import { formula } from "../a4/formula";
 import {
   geometryPrimitivesToElements,
+  computePrimitivesBounds,
   blobToDataUrl,
   measureImageUrl,
 } from "../orca/actions";
@@ -764,7 +765,8 @@ export default function Studio({
             descParts.push("公式");
           } else if (op.tool === "draw_geometry" || op.tool === "insert_geometry") {
             const vc = viewportCenter();
-            const pos = freePosition(api, vc.x - 160, vc.y - 110, 320, 220);
+            const bounds = args.absolute === true ? computePrimitivesBounds(args.primitives || []) : null;
+            const pos = bounds ? { x: bounds.minX, y: bounds.minY } : freePosition(api, vc.x - 160, vc.y - 110, 320, 220);
             const built = geometryPrimitivesToElements(
               args.primitives || [],
               pos.x,

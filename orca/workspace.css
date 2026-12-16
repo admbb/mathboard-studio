@@ -580,3 +580,14 @@ body.mb[data-night="true"] .orca-audit-item {
 :root[data-theme="dark"] .orca-badge.err, body.mb[data-night="true"] .orca-badge.err { background:#46202a; color:#ffadb9; }
 :root[data-theme="dark"] .orca-badge.warn, body.mb[data-night="true"] .orca-badge.warn { background:#443118; color:#ffd48a; }
 .orca-ws-body > *, .orca-card, .orca-msg, .orca-task-row, .orca-audit-item { min-width:0; max-width:100%; overflow-wrap:anywhere; word-break:break-word; }
+.orca-rich-msg { line-height: 1.65; min-width: 0; white-space: normal; }
+.orca-rich-line { white-space: pre-wrap; min-height: 1em; }
+.orca-rich-msg pre { overflow-x: auto; white-space: pre; padding: 10px; border-radius: 8px; background: rgba(127,127,127,.12); }
+.orca-math-block { margin: 8px 0; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; color: #192534; }
+.orca-math-scroll { overflow-x: auto; text-align: center; }
+.orca-math-svg { display: inline-block; max-width: none; vertical-align: middle; }
+.orca-math-inline { display: inline-block; max-width: 100%; overflow-x: auto; vertical-align: middle; background: #fff; border-radius: 3px; }
+.orca-math-actions, .orca-msg-insert-bar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; margin-top: 6px; }
+.orca-math-actions button, .orca-msg-insert-bar button { cursor: pointer; border: 1px solid #aabbd0; border-radius: 999px; padding: 3px 9px; background: #fff; color: #263c59; font-size: 12px; }
+.orca-msg-insert-bar .orca-insert-primary { background: #2065ce; border-color: #2065ce; color: white; }
+:root[data-theme="dark"] .orca-math-block, body.mb[data-night="true"] .orca-math-block { border-color: #62718a; }

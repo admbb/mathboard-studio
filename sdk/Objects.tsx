@@ -493,6 +493,10 @@ export default function Objects({
                 top > bh + 8 ? top - bh - 6 : top + h + 6,
               ),
             )) + "px";
+      const barLeft = parseFloat(t.left), barTop = parseFloat(t.top);
+      const popWidth = Math.min(340, innerWidth - 24);
+      t.setProperty("--mo-pop-left", Math.max(12, Math.min(innerWidth - popWidth - 12, barLeft + bw - popWidth)) + "px");
+      t.setProperty("--mo-pop-top", Math.min(barTop + bh + 6, innerHeight - 60) + "px");
     }
     place();
     window.addEventListener("scroll", placeOnce, true);
@@ -914,25 +918,6 @@ export default function Objects({
                 >
                   对象
                 </button>
-                {d.type === "video" && (
-                  <button
-                    onClick={() => {
-                      const v = box.current?.querySelector("video");
-                      launch({
-                        objectId: item.id,
-                        type: "video",
-                        asset: d.asset,
-                        url: d.url,
-                        title: d.title,
-                        ...(d.video ? { video: d.video } : {}),
-                        time: v?.currentTime ?? (Number(d.state) || 0),
-                        resume: !v,
-                      });
-                    }}
-                  >
-                    视频笔记
-                  </button>
-                )}
                 {available ? (
                   <>
                     <button
@@ -965,6 +950,26 @@ export default function Objects({
                     擦除
                   </button>
                 )}
+                <span className="mo-divider" aria-hidden="true" />
+                {d.type === "video" && (
+                  <button
+                    onClick={() => {
+                      const v = box.current?.querySelector("video");
+                      launch({
+                        objectId: item.id,
+                        type: "video",
+                        asset: d.asset,
+                        url: d.url,
+                        title: d.title,
+                        ...(d.video ? { video: d.video } : {}),
+                        time: v?.currentTime ?? (Number(d.state) || 0),
+                        resume: !v,
+                      });
+                    }}
+                  >
+                    视频笔记
+                  </button>
+                )}
                 {active && (
                   <button
                     onClick={() => {
@@ -977,118 +982,15 @@ export default function Objects({
                 )}
                 {d.type === "video" && <>
                   <button onClick={() => mode === "object" ? run("interactive") : reset()}>{mode === "object" ? "播放" : "封面"}</button>
-                  {!item.locked && <button onClick={() => open(true)}>编辑属性</button>}
-                  {!item.locked && <button onClick={() => chooseCover(cover => save({ cover: cover.coverDataUrl, video: { ...d.video, ...cover } }))}>更换封面</button>}
-                  {!item.locked && d.video && <button onClick={async () => { const cover = await refreshVideoCover(d.video!); if (cover.coverDataUrl) save({ cover: cover.coverDataUrl, video: { ...d.video, ...cover } }); }}>重新获取封面</button>}
                 </>}
-                <button onClick={() => B(!more)} aria-expanded={more}>
+                <button onClick={() => B(!more)} aria-expanded={more} aria-pressed={more}>
                   更多
                 </button>
                 {more && (
                   <div className="mo-more">
-                    <b>{d.title}</b>
-                    {d.state !== undefined && !item.locked && (
-                      <button
-                        onClick={() => {
-                          save({ state: undefined });
-                          reload();
-                          B(false);
-                        }}
-                      >
-                        重置状态
-                      </button>
-                    )}
-                    {active &&
-                      !item.locked &&
-                      (d.type === "image" ||
-                        (d.type === "video" && videoCaps?.canCapture)) && (
-                        <button
-                          onClick={async () => {
-                            try {
-                              if (!snap.current) throw Error();
-                              const dataUrl = await snap.current();
-                              if (d.type === "video" && d.video) { const cover = await createCustomCoverFromDataUrl(dataUrl, "frame_capture"); save({ cover: cover.coverDataUrl, video: { ...d.video, ...cover } }); } else save({ cover: dataUrl });
-                              B(false);
-                            } catch {
-                              alert(
-                                "当前资源未就绪或跨域限制导致无法截取。将使用资源卡片。",
-                              );
-                            }
-                          }}
-                        >
-                          保存当前画面
-                        </button>
-                      )}
-                    {active && (
-                      <button
-                        onClick={() => {
-                          reload();
-                          B(false);
-                        }}
-                      >
-                        重新加载
-                      </button>
-                    )}
-                    <button
-                      onClick={() => {
-                        exportMathObject(item, d).catch((e) => alert(e.message));
-                        B(false);
-                      }}
-                    >
-                      导出 .mathobject
-                    </button>
-                    <button
-                      onClick={() => {
-                        try {
-                          exportExcalidrawFile(item, d, api);
-                        } catch (e) {
-                          alert(e.message);
-                        }
-                        B(false);
-                      }}
-                    >
-                      导出 .excalidraw
-                    </button>
-                    {!d.asset && d.url && (
-                      <button
-                        onClick={() => {
-                          try {
-                            exportLink(d);
-                          } catch (e) {
-                            alert(e.message);
-                          }
-                        }}
-                      >
-                        导出交互 HTML
-                      </button>
-                    )}
-                    {!d.asset && d.url && (
-                      <button
-                        onClick={() => {
-                          try {
-                            window.open(
-                              validateVideoUrl(d.url),
-                              "_blank",
-                              "noopener,noreferrer",
-                            );
-                          } catch (e) {
-                            alert(e.message);
-                          }
-                        }}
-                      >
-                        外部打开
-                      </button>
-                    )}
-                    <button
-                      onClick={() => {
-                        reset();
-                        patch({ locked: !item.locked });
-                      }}
-                    >
-                      {item.locked ? "解锁" : "锁定"}
-                    </button>
-                    {!item.locked && (
-                      <>
+<header className="mo-more-header"><b title={d.title}>{d.title}</b><button aria-label="关闭更多菜单" onClick={() => B(false)}>×</button></header>
+<section className="mo-section"><h3>视图与播放</h3><div className="mo-actions">
+{!item.locked && <>
                         {d.type === "video" &&
                           [
                             ["16:9 横屏", 16 / 9],
@@ -1137,7 +1039,6 @@ export default function Objects({
                               {label}
                             </button>
                           ))}
-                        <button onClick={() => open(true)}>编辑资源</button>
                         {[1.15, 1 / 1.15].map((k) => (
                           <button
                             key={k}
@@ -1181,6 +1082,117 @@ export default function Objects({
                             {k > 1 ? "放大" : "缩小"}
                           </button>
                         ))}
+</>}
+                    {active && (
+                      <button
+                        onClick={() => {
+                          reload();
+                          B(false);
+                        }}
+                      >
+                        重新加载
+                      </button>
+                    )}
+                    {!d.asset && d.url && (
+                      <button
+                        onClick={() => {
+                          try {
+                            window.open(
+                              validateVideoUrl(d.url),
+                              "_blank",
+                              "noopener,noreferrer",
+                            );
+                          } catch (e) {
+                            alert(e.message);
+                          }
+                        }}
+                      >
+                        外部打开
+                      </button>
+                    )}
+                    {d.state !== undefined && !item.locked && (
+                      <button
+                        onClick={() => {
+                          save({ state: undefined });
+                          reload();
+                          B(false);
+                        }}
+                      >
+                        重置状态
+                      </button>
+                    )}
+                    {active &&
+                      !item.locked &&
+                      (d.type === "image" ||
+                        (d.type === "video" && videoCaps?.canCapture)) && (
+                        <button
+                          onClick={async () => {
+                            try {
+                              if (!snap.current) throw Error();
+                              const dataUrl = await snap.current();
+                              if (d.type === "video" && d.video) { const cover = await createCustomCoverFromDataUrl(dataUrl, "frame_capture"); save({ cover: cover.coverDataUrl, video: { ...d.video, ...cover } }); } else save({ cover: dataUrl });
+                              B(false);
+                            } catch {
+                              alert(
+                                "当前资源未就绪或跨域限制导致无法截取。将使用资源卡片。",
+                              );
+                            }
+                          }}
+                        >
+                          保存当前画面
+                        </button>
+                      )}
+</div></section>
+{!item.locked && <section className="mo-section"><h3>封面与属性</h3><div className="mo-actions">
+{d.type === "video" && <>
+                  {!item.locked && <button onClick={() => open(true)}>编辑属性</button>}
+                  {!item.locked && <button onClick={() => chooseCover(cover => save({ cover: cover.coverDataUrl, video: { ...d.video, ...cover } }))}>更换封面</button>}
+                  {!item.locked && d.video && <button onClick={async () => { const cover = await refreshVideoCover(d.video!); if (cover.coverDataUrl) save({ cover: cover.coverDataUrl, video: { ...d.video, ...cover } }); }}>重新获取封面</button>}
+</>}
+<button onClick={() => open(true)}>编辑资源</button></div></section>}
+<section className="mo-section"><h3>导出与管理</h3><div className="mo-actions">
+                    <button
+                      onClick={() => {
+                        exportMathObject(item, d).catch((e) => alert(e.message));
+                        B(false);
+                      }}
+                    >
+                      导出 .mathobject
+                    </button>
+                    <button
+                      onClick={() => {
+                        try {
+                          exportExcalidrawFile(item, d, api);
+                        } catch (e) {
+                          alert(e.message);
+                        }
+                        B(false);
+                      }}
+                    >
+                      导出 .excalidraw
+                    </button>
+                    {!d.asset && d.url && (
+                      <button
+                        onClick={() => {
+                          try {
+                            exportLink(d);
+                          } catch (e) {
+                            alert(e.message);
+                          }
+                        }}
+                      >
+                        导出交互 HTML
+                      </button>
+                    )}
+                    <button
+                      onClick={() => {
+                        reset();
+                        patch({ locked: !item.locked });
+                      }}
+                    >
+                      {item.locked ? "解锁" : "锁定"}
+                    </button>
+{!item.locked && <>
                         <button
                           onClick={() => {
                             reset();
@@ -1211,7 +1223,7 @@ export default function Objects({
                             ))}
                           </select>
                         )}
-                        <button
+                        <button className="mo-danger"
                           onClick={() =>
                             tx(
                               api,
@@ -1225,13 +1237,9 @@ export default function Objects({
                         >
                           删除对象
                         </button>
-                      </>
-                    )}
-                    {active && (
-                      <small>
-                        若网站拒绝嵌入，请使用外部打开。导出显示已保存的画面或资源卡片及批注。
-                      </small>
-                    )}
+</>}
+</div></section>
+<small>若网站拒绝嵌入，请使用外部打开。导出显示已保存的画面或资源卡片及批注。</small>
                   </div>
                 )}
               </div>

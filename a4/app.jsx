@@ -61,6 +61,7 @@ import {
 import WorkspacePanel from "../orca/WorkspacePanel";
 import {
   geometryPrimitivesToElements,
+  computePrimitivesBounds,
   blobToDataUrl,
   measureImageUrl,
 } from "../orca/actions";
@@ -798,10 +799,11 @@ function App() {
               sz.h - 240,
               Math.max(48, ...targetPage.items.map((e) => e.y + e.height + 16)),
             );
+            const bounds = args.absolute === true ? computePrimitivesBounds(args.primitives || []) : null;
             const built = geometryPrimitivesToElements(
               args.primitives || [],
-              64,
-              startY,
+              bounds ? bounds.minX : 64,
+              bounds ? bounds.minY : startY,
             ).map((el) => ({
               ...el,
               x: Math.max(8, Math.min(sz.w - (el.width || 4) - 8, el.x)),

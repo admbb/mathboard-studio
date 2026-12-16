@@ -35,6 +35,8 @@ import {
 } from "./actions";
 import { getV2Db } from "../core/db";
 import "./workspace.css";
+import RichMessage from "./RichMessage";
+import type { PastedLatexBlock } from "../features/math/latexDetect";
 
 interface Props {
   open: boolean;
@@ -478,6 +480,33 @@ export default function WorkspacePanel({
     }
   }
 
+  async function handleInsertMessage(blocks: PastedLatexBlock[]) {
+    setBusy(true);
+    setErrMsg("");
+    try {
+      const baseX = adapter.mode === "a4" ? 64 : 120;
+      let curY = adapter.mode === "a4" ? 80 : 120;
+      const ops = blocks.map((block) => {
+        if (block.kind === "math") {
+          if (blocks.length === 1) return { tool: "insert_formula" as const, args: { latex: block.content } };
+          let height = 48;
+          try { height = renderFormulaPreviewSvg(block.content).height || 48; } catch { /* keep fallback spacing */ }
+          const y = curY;
+          curY += Math.max(36, Math.round(height)) + 18;
+          return { tool: "insert_formula" as const, args: { latex: block.content, x: baseX, y } };
+        }
+        const y = curY;
+        curY += Math.max(28, block.content.split(/\r?\n/).length * 26) + 14;
+        return { tool: "draw_geometry" as const, args: { absolute: true, primitives: [{ kind: "text", x: baseX, y, text: block.content }] } };
+      });
+      const rollback = await adapter.applyOperations(ops, (id) => client.fetchArtifactBlob(id),
+        (p) => client.uploadExportResult({ ...p, sessionId: activeSessionId }));
+      setLastRollback({ batchId: "", rollback });
+      setStatusMsg(`已插入 ${blocks.filter((block) => block.kind === "math").length} 个公式到画布`);
+    } catch (err: any) { setErrMsg(err?.message || "插入画布失败"); }
+    finally { setBusy(false); }
+  }
+
   async function handleConfirmBatch(batch: any) {
     setBusy(true);
     setErrMsg("");
@@ -534,7 +563,7 @@ export default function WorkspacePanel({
     setErrMsg("");
     try {
       await lastRollback.rollback.restore();
-      await client.decideAction(lastRollback.batchId, "undone").catch(() => {});
+      if (lastRollback.batchId) await client.decideAction(lastRollback.batchId, "undone").catch(() => {});
       setStatusMsg(`已撤销：${lastRollback.rollback.description}`);
       setLastRollback(null);
       await refreshActionsAndArtifacts();
@@ -1214,7 +1243,7 @@ export default function WorkspacePanel({
                   ) : (
                     messages.map((m) => (
                       <div key={m.id} className={`orca-msg ${m.role === "user" ? "user" : "assistant"}`}>
-                        {sanitizeDisplayText(m.text, m.role)}
+                        <RichMessage text={sanitizeDisplayText(m.text, m.role)} assistant={m.role === "assistant"} onInsert={handleInsertMessage} />
                       </div>
                     ))
                   )}
