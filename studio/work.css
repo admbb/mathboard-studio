@@ -788,3 +788,9 @@ body.mb:not([data-geo="true"]) #root .undo-redo-buttons {visibility:hidden!impor
 .spatial-popover-anchor .chrome-popover {margin-left:0;transform:translateX(-50%);animation:none}
 body.mb:not([data-geo="true"]) #root [data-testid="button-undo"],body.mb:not([data-geo="true"]) #root [data-testid="button-redo"] {visibility:hidden!important;pointer-events:none!important}
 @media (max-width:767px) { .lg-pen-box .lg-ink-slot:not(.active) {display:inline-grid} }
+
+body.mb:not([data-geo="true"]) #root .layer-ui__wrapper__footer,
+body.mb:not([data-geo="true"]) #root .App-bottom-bar,
+body.mb:not([data-geo="true"]) #root .footer-left,
+body.mb:not([data-geo="true"]) #root .zoom-actions,
+body.mb:not([data-geo="true"]) #root .undo-redo-buttons { display:none!important; }

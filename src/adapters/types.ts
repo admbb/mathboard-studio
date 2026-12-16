@@ -1,5 +1,5 @@
 export type StudioMode = 'infinite' | 'a4';
-export type DockPosition = 'bottom' | 'top';
+export type DockPosition = 'bottom' | 'top' | 'left' | 'right';
 export type HandPreference = 'right' | 'left';
 export type ToolboxItemId = 'sympy' | 'graph' | 'library' | 'lab';
 export type SelectionKind = 'none' | 'ink' | 'formula' | 'geogebra' | 'interactive' | 'text' | 'multi';
