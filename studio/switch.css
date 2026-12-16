@@ -34,7 +34,7 @@
   min-height: 34px;
   max-width: 90px;
 }
-@media (max-width: 1280px) {
+@media (max-width: 1060px) {
   .top .ms-switch button {
     display: none;
   }

@@ -126,7 +126,7 @@ body.mb #root .excalidraw-ui-top-right .UserList {
   gap: 4px;
 }
 #excalimath .mb-actions button:last-child {
-  background: #2065ce;
+  background: var(--accent-fill);
   color: #fff;
   margin-left: 6px;
   padding-inline: 14px;
@@ -333,7 +333,7 @@ body.mb #root .excalidraw-ui-top-right .UserList {
 }
 #excalimath #mer button.on,
 #excalimath .gg-layer button.hot {
-  background: #2065ce;
+  background: var(--accent-fill);
   color: white;
 }
 #excalimath #mer small,
@@ -547,7 +547,7 @@ body.mb:has(.Modal, .dropdown-menu, .context-menu, .sidebar) .mb-start {
 }
 #excalimath .mb-start button:first-child {
   color: white;
-  background: #2065ce;
+  background: var(--accent-fill);
 }
 #excalimath .mb-start button:hover {
   color: var(--accent);
@@ -719,4 +719,16 @@ body.mb[data-compact="true"] #excalimath .mb-actions button:nth-child(2) {
   height: 1px;
   background: var(--ink);
   grid-row: 2;
+}
+
+body.mb:not([data-geo="true"]) #root :is(.sidebar-trigger,.plus-banner,a[href*="plus.excalidraw.com"],a[href*="app.excalidraw.com"],a[href*="github.com/excalidraw"],a[href*="x.com/excalidraw"],a[href*="discord.gg"]) { display: none !important; }
+body.mb:not([data-geo="true"]) #root .mobile-shape-actions:has(> div:first-child:empty) { width: fit-content; max-width: calc(100vw - 24px); margin-inline: auto 0; border-radius: 12px; }
+.mb-start { padding: 28px 34px; border-radius: 18px; border: 1px solid var(--rule); background: color-mix(in srgb,var(--paper) 92%,transparent); box-shadow: var(--shade); }
+#excalimath .mb-actions button { height: 36px; min-height: 36px; }
+#excalimath .mb-rail > .mb-btn[aria-pressed="true"] { box-shadow: inset 3px 0 0 var(--accent) !important; }
+@media (max-width: 1050px), (max-height: 579px), (pointer: coarse) and (max-width: 1366px) { #excalimath .mb-rail > .mb-btn[aria-pressed="true"] { box-shadow: inset 0 -3px 0 var(--accent) !important; } }
+@media (max-width: 429px) { #excalimath .mb-rail > .mb-btn, #excalimath .mb-rail > .gg-entry { height: 46px !important; } .mb-start { max-width: calc(100vw - 24px); padding: 22px 16px; } }
+
+@media (min-width: 1051px) and (min-height: 580px) {
+  .mb-head .mb-actions { border-left: 1px solid var(--rule); margin-left: 4px; padding-left: 12px; }
 }

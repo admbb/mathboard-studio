@@ -2688,6 +2688,7 @@ function App() {
             onClick={() => setDataHubTab("history")}
           />
         </div>
+        <div className="writing-strip">
         <div className="group pens">
           {tools.map(([k, name, icon]) => (
             <Btn
@@ -2740,7 +2741,8 @@ function App() {
             onClick={() => O(!options)}
           />
         </div>
-        <div className="group">
+        </div>
+        <div className="group actions">
           <Btn
             name="撤销"
             icon={Undo2}

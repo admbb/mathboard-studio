@@ -7,8 +7,8 @@
   font: 14px/1.4 system-ui;
   color: #1a2b46;
   --mo-bg: white;
-  --mo-soft: #edf2f9;
-  --mo-line: #dbe3ef;
+  --mo-soft: #e8f0fe;
+  --mo-line: #dbe2ed;
 }
 .mo-box {
   background: white;
@@ -98,7 +98,7 @@
 }
 .mo-bar button[aria-pressed="true"],
 .mo-screen button.mo-ok {
-  background: #2163ce;
+  background: #1d63dc;
   color: white;
 }
 .mo-screen {
@@ -226,7 +226,7 @@
   background: var(--mo-soft);
 }
 .mo-chips button[aria-pressed="true"] {
-  background: #2163ce;
+  background: #1d63dc;
   color: #fff;
 }
 .mo-relink,
@@ -236,7 +236,7 @@
   justify-content: center;
   padding: 8px 12px;
   border-radius: 10px;
-  background: #2163ce;
+  background: #1d63dc;
   color: #fff;
   cursor: pointer;
   font-size: 13px;
@@ -261,7 +261,7 @@
 .mo-detect button {
   min-height: 30px;
   padding: 4px 10px;
-  background: #2163ce;
+  background: #1d63dc;
   color: #fff;
   font-size: 12px;
 }

@@ -52,11 +52,36 @@ require("esbuild").buildSync({
   },
 });
 const base = fs.readFileSync("../pre-math.js", "utf8");
-const app = base.replace(
+let app = base.replace(
   "e&&g(WPe,{excalidrawAPI:e})",
   "e&&g(WPe,{excalidrawAPI:(window.__mbNative={canvas:c8,svg:_K,outline:T$},window.__mlRestore=Cs,window.__mathBoard=e)})",
 );
 if (base === app) throw Error("no hook");
+
+function strip(label, pattern, replacement = "") {
+  const before = app;
+  const matches = app.match(pattern);
+  if (!matches || matches.length !== 1) throw Error(label + ": expected exactly one match");
+  app = app.replace(pattern, () => replacement);
+  if (app === before) throw Error(label + ": replacement had no effect");
+}
+strip("hamburger promos", /g\(Rt\.Separator,\{\}\),g\(Rt\.ItemLink,\{icon:A_,href:"https:\/\/plus\.excalidraw\.com\/plus\?utm_source=excalidraw&utm_medium=app&utm_content=hamburger",className:"",children:"Excalidraw\+"\}\),g\(Rt\.DefaultItems\.Socials,\{\}\),g\(Rt\.ItemLink,\{icon:mX,href:`https:\/\/app\.excalidraw\.com\$\{af\?"":"\/sign-up"\}\?utm_source=signin&utm_medium=app&utm_content=hamburger`,className:"highlighted",children:af\?"Sign in":"Sign up"\}\),iT\(\),/g);
+strip("fallback socials", /g\(Rt\.Separator,\{\}\),g\(Rt\.Group,\{title:"Excalidraw links",children:g\(Rt\.DefaultItems\.Socials,\{\}\)\}\),/g);
+strip("welcome signed-in promo", /af\?n=t\("welcomeScreen\.app\.center_heading_plus"\).*?:n=P\(me,\{children:/g, 'n=P(me,{children:');
+strip("welcome signup", /,!af&&g\(Er\.Center\.MenuItemLink,\{href:"https:\/\/plus\.excalidraw\.com\/plus\?utm_source=excalidraw&utm_medium=app&utm_content=welcomeScreenGuest",shortcut:null,icon:mX,children:"Sign up"\}\)/g);
+strip("export promo", /renderCustomUI:e\?\(D,j,Y\)=>g\(FPe,\{.*?\}\):void 0/g, "renderCustomUI:void 0");
+strip("overwrite promo", /,e&&g\(_u\.Action,\{title:M\("overwriteConfirm\.action\.excalidrawPlus\.title"\).*?children:M\("overwriteConfirm\.action\.excalidrawPlus\.description"\)\}\)/g);
+strip("top banner", /\(e==null\?void 0:e\.getEditorInterface\(\)\.formFactor\)==="desktop"&&g\(QPe,\{isSignedIn:af\}\),/g);
+strip("help links", /nCe=\(\)=>P\("div",\{className:"HelpDialog__header",children:\[.*?\]\}\),iCe=/g, 'nCe=()=>P("div",{className:"HelpDialog__header",children:[]}),iCe=');
+strip("palette promos", /\{label:"GitHub",icon:EI,category:bt\.links,.*?(?=\{\.\.\.vP\.defaultItems\.toggleTheme)/g);
+for (const [start, end] of [["NPe=", "OPe="], ["OPe=", "Gw=async"]]) {
+  const a = app.indexOf(start), b = app.indexOf(end, a + start.length);
+  if (a < 0 || b < 0) throw Error("Missing component boundaries: " + start);
+  const component = app.slice(a, b);
+  for (const forbidden of ["Excalidraw+", "plus.excalidraw.com/plus", "discord.gg", "x.com/excalidraw", "Sign up", "DefaultItems.Socials"])
+    if (component.includes(forbidden)) throw Error(start + " still contains " + forbidden);
+}
+
 const page = fs
   .readFileSync("../pre-math.html", "utf8")
   .replace("index-CHkX3_bi.css", "index-CHkX3_bi.css?v=local1")
