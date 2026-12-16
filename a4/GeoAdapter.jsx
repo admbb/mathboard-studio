@@ -135,11 +135,12 @@ function GeoEditorModal({
 
   const ready = phase === "ready";
   const disabled = !ready || busy;
+  const geoTargetOrigin = new URL(geoOrigin).origin;
   const iframeSrc =
     geoOrigin + "/frame.html?p=" + encodeURIComponent(window.location.origin);
 
   const send = (cmd) =>
-    frame.current?.contentWindow?.postMessage(cmd, geoOrigin);
+    frame.current?.contentWindow?.postMessage(cmd, geoTargetOrigin);
 
   const reset = (next = {}, isFallback = false) => {
     if (!isFallback) triedFallbackRef.current = false;
@@ -205,7 +206,7 @@ function GeoEditorModal({
     const listener = async (ev) => {
       if (
         disposed ||
-        ev.origin !== geoOrigin ||
+        ev.origin !== geoTargetOrigin ||
         ev.source !== frame.current?.contentWindow
       )
         return;
@@ -631,8 +632,9 @@ export default function GeoAdapter({
     };
   }, [api, surface, selectedItem, session, run, pw, ph, page]);
 
+  const geoTargetOrigin = new URL(geoOrigin).origin;
   const send = (data) =>
-    frame.current?.contentWindow?.postMessage(data, geoOrigin);
+    frame.current?.contentWindow?.postMessage(data, geoTargetOrigin);
 
   async function activate(e, overrideSource = null, local = true) {
     if (local) triedDynamicFallbackRef.current = false;
@@ -690,7 +692,7 @@ export default function GeoAdapter({
     const receive = async (ev) => {
       if (
         !alive ||
-        ev.origin !== geoOrigin ||
+        ev.origin !== geoTargetOrigin ||
         ev.source !== frame.current?.contentWindow
       )
         return;

@@ -1443,7 +1443,7 @@ function App() {
           candidate = m ? qp : "http://127.0.0.1:5003";
           geoHealthUrl += "?port=" + (m ? m[1] : "5003");
         } else {
-          candidate = "https://192.168.100.82:5445";
+          candidate = window.location.origin + "/ggb";
         }
         fetch(geoHealthUrl, { signal: ctl.signal })
           .then((gr) => (gr.ok ? gr.json() : null))

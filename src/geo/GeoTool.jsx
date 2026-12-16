@@ -475,6 +475,9 @@ function Editor({ placement, plot, board, t, item, close }) {
                     : "正在连接 GeoGebra 官方 CDN…"}
                 </span>
               )}
+              {location.protocol === "https:" && (
+                <a href={origin + "/health"} target="_blank" rel="noreferrer">信任本机证书</a>
+              )}
               <button type="button" onClick={() => reset({ local: !config.local })}>
                 {config.local ? "切换官方 CDN" : "使用本机运行包"}
               </button>

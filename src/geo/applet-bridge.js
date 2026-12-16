@@ -3,6 +3,7 @@
     location.protocol === "https:"
       ? "https://192.168.100.82:5443"
       : "http://127.0.0.1:5000";
+  const basePrefix = location.pathname.startsWith("/ggb/") ? "/ggb" : "";
   const allowed = new Set(
     location.protocol === "https:"
       ? ["https://192.168.100.82:5443", "http://192.168.100.82:5080"]
@@ -15,6 +16,7 @@
   ) {
     allowed.add(qp);
   }
+  allowed.add(location.origin);
   let targetOrigin = allowed.has(qp) ? qp : defaultOrigin;
   const send = (type, data = {}) =>
     parent.postMessage({ type, ...data }, targetOrigin);
@@ -73,7 +75,7 @@
         started = true;
         const s = document.createElement("script");
         s.src = local
-          ? "/runtime/deployggb.js"
+          ? basePrefix + "/runtime/deployggb.js"
           : "https://www.geogebra.org/apps/deployggb.js";
         s.onerror = () => send("failed");
         s.onload = () => {
@@ -162,7 +164,7 @@
               true,
             );
             if (local)
-              a.setHTML5Codebase(location.origin + "/runtime/web3d/", true);
+              a.setHTML5Codebase(location.origin + basePrefix + "/runtime/web3d/", true);
             a.inject("app");
           } catch (e) {
             fail(e);

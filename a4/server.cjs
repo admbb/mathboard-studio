@@ -82,6 +82,32 @@ async function handler(
   res.setHeader("Referrer-Policy", "same-origin");
   res.setHeader("X-Frame-Options", "DENY");
   const file = req.url.split("?")[0].slice(1) || "index.html";
+  if (file === "ggb" || file.startsWith("ggb/")) {
+    if (req.method !== "GET" && req.method !== "HEAD") return end(405);
+    let subpath;
+    try { subpath = decodeURIComponent(file.slice(3).replace(/^\//, "")); }
+    catch { return end(400); }
+    if (subpath.includes("\\") || subpath.split("/").some((part) => part === "." || part === "..") || /[\x00-\x1f\x7f]/.test(subpath)) return end(400);
+    const query = req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : "";
+    res.removeHeader("X-Frame-Options");
+    res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    const upstream = http.request({ hostname: "127.0.0.1", port: 5003, method: req.method, path: "/" + subpath.split("/").map(encodeURIComponent).join("/") + query, timeout: 10000 }, (up) => {
+      if (up.headers["content-type"]) res.setHeader("Content-Type", up.headers["content-type"]);
+      if (up.headers["cache-control"]) res.setHeader("Cache-Control", up.headers["cache-control"]);
+      res.statusCode = up.statusCode || 502;
+      if (subpath === "frame.html" && req.method === "GET") {
+        const chunks = [];
+        up.on("data", (chunk) => chunks.push(chunk));
+        up.on("end", () => res.end(Buffer.concat(chunks).toString("utf8").replaceAll('href="/runtime/fonts.css"', 'href="/ggb/runtime/fonts.css"').replaceAll('src="/bridge.js"', 'src="/ggb/bridge.js"')));
+        up.on("error", () => res.destroy());
+      } else up.pipe(res);
+    });
+    upstream.on("timeout", () => upstream.destroy());
+    upstream.on("error", () => { if (!res.headersSent) res.writeHead(502).end(); else res.destroy(); });
+    upstream.end();
+    return;
+  }
   if (file === "a4-socket.io" || file.startsWith("a4-socket.io/")) return;
   if (file === "a4-health") {
     res.setHeader("X-MathBoard-A4", "2");
