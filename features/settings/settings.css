@@ -205,3 +205,6 @@ body.mb[data-night="true"] .mb-settings .mb-ocr-segment button[aria-pressed="tru
 .mb-settings .mb-ocr-btn-primary { background:#0071ec; border-color:#0071ec; color:#fff; font-weight:600; }
 .mb-settings .mb-ocr-btn-danger { background:#a82020; border-color:#a82020; color:#fff; }
 :root[data-theme=dark] .mb-ocr-model-meta, body.mb[data-night=true] .mb-ocr-model-meta { color:#b6c2d2; }
+
+.mb-ocr-log-tail { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:11px monospace; color:var(--text-muted, #64748b); background:var(--bg-cell, #f1f5f9); border-radius:6px; padding:4px 8px; }
+:root[data-theme=dark] .mb-ocr-log-tail, body.mb[data-night=true] .mb-ocr-log-tail { color:#b6c2d2; }

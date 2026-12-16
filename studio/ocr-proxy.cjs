@@ -17,8 +17,9 @@ module.exports = async function ocr(req, res, lanAuthority) {
   const configGet = req.url === "/api/ocr/config" && req.method === "GET";
   const configPost = req.url === "/api/ocr/config" && req.method === "POST";
   const modelRoute = ({"GET /api/ocr/model/status":"getStatus", "POST /api/ocr/model/download":"startDownload", "POST /api/ocr/model/cancel":"cancelDownload", "POST /api/ocr/model/delete":"deleteModel", "POST /api/ocr/model/start":"startService"})[req.method + " " + req.url];
-  const modelGet = modelRoute === "getStatus";
-  if (!health && !configGet && !configPost && !modelRoute && (req.url !== "/api/ocr/recognize" || req.method !== "POST"))
+  const envRoute = ({"GET /api/ocr/env/status":"getEnvStatus", "POST /api/ocr/env/install":"startEnvInstall", "POST /api/ocr/env/cancel":"cancelEnvInstall", "POST /api/ocr/env/delete":"deleteEnv"})[req.method + " " + req.url];
+  const modelGet = modelRoute === "getStatus" || envRoute === "getEnvStatus";
+  if (!health && !configGet && !configPost && !modelRoute && !envRoute && (req.url !== "/api/ocr/recognize" || req.method !== "POST"))
     return reply(405, "识别请求格式错误");
   if (
     (!req.socket.encrypted &&
@@ -40,6 +41,16 @@ module.exports = async function ocr(req, res, lanAuthority) {
   )
     return reply(403, "请从白板页面发起识别");
   const send = (status, data) => { if (!res.writableEnded && !res.destroyed) res.writeHead(status, {"Content-Type":"application/json; charset=utf-8", "Cache-Control":"no-store"}).end(JSON.stringify(data)); };
+  if (envRoute) { try {
+    if (envRoute === 'startEnvInstall') {
+      let size = 0, parts = []; for await (const chunk of req) { size += chunk.length; if (size > 1024) return reply(413, '请求过长'); parts.push(chunk); }
+      let value; try { value = size ? JSON.parse(Buffer.concat(parts).toString('utf8')) : {}; } catch { return reply(400, 'JSON 格式错误'); }
+      const variant = value && Object.prototype.hasOwnProperty.call(value, 'variant') ? value.variant : 'cuda';
+      if (variant !== 'cuda' && variant !== 'cpu') return reply(400, '运行环境类型仅支持 cuda 或 cpu');
+      return send(200, await modelManager.startEnvInstall(variant));
+    }
+    return send(200, await modelManager[envRoute]());
+  } catch (e) { return reply(e.status || 500, e.message); } }
   if (modelRoute) { try { return send(200, await modelManager[modelRoute]()); } catch (e) { return reply(e.status || 500, e.message); } }
   if (configGet) return send(200, online.getPublicConfig());
   if (configPost) {
