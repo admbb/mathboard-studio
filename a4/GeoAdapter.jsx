@@ -115,7 +115,7 @@ function GeoEditorModal({
         ? old.mode
         : "classic",
     source: old?.b64 || null,
-    local: false,
+    local: true,
     key: 0,
   });
   const [target, edit] = useState(item || null);
@@ -129,6 +129,7 @@ function GeoEditorModal({
   const action = useRef(null);
   const timeout = useRef(null);
   const plotted = useRef(false);
+  const triedFallbackRef = useRef(false);
   const latestItems = useRef(pageItems);
   latestItems.current = pageItems;
 
@@ -140,7 +141,8 @@ function GeoEditorModal({
   const send = (cmd) =>
     frame.current?.contentWindow?.postMessage(cmd, geoOrigin);
 
-  const reset = (next = {}) => {
+  const reset = (next = {}, isFallback = false) => {
+    if (!isFallback) triedFallbackRef.current = false;
     E("");
     status("start");
     set((c) => ({ ...c, ...next, key: c.key + 1 }));
@@ -180,14 +182,18 @@ function GeoEditorModal({
   useEffect(() => {
     let disposed = false,
       loaded = false,
+      fallbackHandled = false,
       timer;
     const fallback = () => {
-      if (disposed || loaded) return;
-      if (!config.local) {
-        reset({ local: true });
+      if (disposed || loaded || fallbackHandled) return;
+      fallbackHandled = true;
+      if (config.local && !triedFallbackRef.current) {
+        triedFallbackRef.current = true;
+        clearTimeout(timer);
+        reset({ local: false }, true);
       } else {
         status("error");
-        E("运行包未响应，请检查本机服务或局域网证书。");
+        E("GeoGebra 加载失败，请检查本机运行包、网络或服务证书。");
       }
     };
     function arm(n) {
@@ -407,18 +413,13 @@ function GeoEditorModal({
               ) : (
                 <span>
                   {config.local
-                    ? "正在加载本机运行包…"
+                    ? "正在加载本机 GeoGebra 运行包…"
                     : "正在连接 GeoGebra 官方 CDN…"}
                 </span>
               )}
-              {!config.local && (
-                <button
-                  type="button"
-                  onClick={() => reset({ local: true })}
-                >
-                  使用本机运行包
-                </button>
-              )}
+              <button type="button" onClick={() => reset({ local: !config.local })}>
+                {config.local ? "切换官方 CDN" : "使用本机运行包"}
+              </button>
               {phase === "error" && (
                 <button
                   type="button"
@@ -559,6 +560,7 @@ export default function GeoAdapter({
   const pending = useRef(null);
   const target = useRef(null);
   const timer = useRef(null);
+  const triedDynamicFallbackRef = useRef(false);
   const pageRef = useRef(page);
   pageRef.current = page;
 
@@ -632,7 +634,8 @@ export default function GeoAdapter({
   const send = (data) =>
     frame.current?.contentWindow?.postMessage(data, geoOrigin);
 
-  async function activate(e, overrideSource = null, local = false) {
+  async function activate(e, overrideSource = null, local = true) {
+    if (local) triedDynamicFallbackRef.current = false;
     if (!e?.customData?.geogebra) return;
     target.current = e;
     setMsg("正在加载实验…");
@@ -672,11 +675,14 @@ export default function GeoAdapter({
       debounce;
     const fallback = () => {
       if (!alive) return;
-      if (run.local) {
+      if (run.local && !triedDynamicFallbackRef.current) {
+        triedDynamicFallbackRef.current = true;
+        alive = false;
+        clearTimeout(timeout);
+        activate(target.current, run.source, false);
+      } else {
         setMsg("无法加载，已保留预览");
         setReady(false);
-      } else {
-        activate(target.current, run.source, true);
       }
     };
     timeout = setTimeout(fallback, run.local ? 25000 : 8500);

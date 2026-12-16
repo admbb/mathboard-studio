@@ -127,8 +127,10 @@ export function Dynamic({ board, edit, disabled }) {
     window.addEventListener("dblclick", unlock, true);
     return () => window.removeEventListener("dblclick", unlock, true);
   }, [board, disabled, run]);
+  const triedFallbackRef = useRef(false);
   const visible = !!box;
-  function activate(e, source, local = false) {
+  function activate(e, source, local = true) {
+    if (local) triedFallbackRef.current = false;
     if (!e) return;
     target.current = e;
     M("正在加载实验…");
@@ -161,10 +163,16 @@ export function Dynamic({ board, edit, disabled }) {
       timeout,
       debounce;
     const fallback = () => {
-      if (run.local) {
+      if (!live) return;
+      if (run.local && !triedFallbackRef.current) {
+        triedFallbackRef.current = true;
+        live = false;
+        clearTimeout(timeout);
+        activate(target.current, run.source, false);
+      } else {
         M("无法加载，已保留预览");
         A(false);
-      } else activate(target.current, run.source, true);
+      }
     };
     timeout = setTimeout(fallback, run.local ? 25000 : 11000);
     const receive = async (e) => {

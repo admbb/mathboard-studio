@@ -125,7 +125,7 @@ function Editor({ placement, plot, board, t, item, close }) {
         ? old.mode
         : "classic",
     source: old?.b64,
-    local: false,
+    local: true,
     key: 0,
   });
   const [target, edit] = useState(item),
@@ -142,13 +142,15 @@ function Editor({ placement, plot, board, t, item, close }) {
     pending = useRef(null),
     timeout = useRef(null);
   const plotted = useRef(false);
+  const triedFallbackRef = useRef(false);
   const ready = phase === "ready",
     disabled = !ready || busy;
   const send = (cmd) =>
     win
       ? win.ggbSend?.(cmd, origin)
       : frame.current?.contentWindow?.postMessage(cmd, origin);
-  const reset = (next = {}) => {
+  const reset = (next = {}, isFallback = false) => {
+    if (!isFallback) triedFallbackRef.current = false;
     E("");
     status("start");
     set((c) => ({ ...c, ...next, key: c.key + 1 }));
@@ -236,14 +238,18 @@ function Editor({ placement, plot, board, t, item, close }) {
     const owner = win || window;
     let disposed = false,
       loaded = false,
+      fallbackHandled = false,
       timer;
     const fallback = () => {
-      if (disposed || loaded) return;
-      if (!config.local) {
-        reset({ local: true });
+      if (disposed || loaded || fallbackHandled) return;
+      fallbackHandled = true;
+      if (config.local && !triedFallbackRef.current) {
+        triedFallbackRef.current = true;
+        clearTimeout(timer);
+        reset({ local: false }, true);
       } else {
         status("error");
-        E("运行包未响应，请检查本机服务或局域网证书。");
+        E("GeoGebra 加载失败，请检查本机运行包、网络或服务证书。");
       }
     };
     function arm(n) {
@@ -465,15 +471,13 @@ function Editor({ placement, plot, board, t, item, close }) {
               ) : (
                 <span>
                   {config.local
-                    ? "正在加载本机运行包…"
+                    ? "正在加载本机 GeoGebra 运行包…"
                     : "正在连接 GeoGebra 官方 CDN…"}
                 </span>
               )}
-              {!config.local && (
-                <button onClick={() => reset({ local: true })}>
-                  使用本机运行包
-                </button>
-              )}
+              <button type="button" onClick={() => reset({ local: !config.local })}>
+                {config.local ? "切换官方 CDN" : "使用本机运行包"}
+              </button>
               {phase === "error" && (
                 <button
                   onClick={() => {
