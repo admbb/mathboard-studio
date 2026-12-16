@@ -11,10 +11,14 @@ function useChromeState() {
  const [dockPosition,setDockPosition] = useState<DockPosition>((['top','bottom','left','right'] as DockPosition[]).includes(initial.dockPosition) ? initial.dockPosition : 'bottom');
  const [handPreference,setHandPreference] = useState<HandPreference>(initial.handPreference === 'left' ? 'left' : 'right');
  const [reducedTransparency,setReducedTransparency] = useState(!!initial.reducedTransparency);
- const [pinnedToolboxIds,setPins] = useState<ToolboxItemId[]>(Array.isArray(initial.pinnedToolboxIds) ? [...new Set<ToolboxItemId>(initial.pinnedToolboxIds.filter((x: string) => ['sympy','graph','library','lab'].includes(x)))].slice(0,2) : []);
- const setPinnedToolboxIds = (items: ToolboxItemId[]) => setPins([...new Set(items.filter(x => ['sympy','graph','library','lab'].includes(x)))].slice(0,2));
- const [penSlots,setPenSlots] = useState<PenPreset[]>(Array.isArray(initial.penSlots) && initial.penSlots.length === 4 && initial.penSlots.every((p: PenPreset) => p && typeof p.color === 'string' && typeof p.width === 'number') ? initial.penSlots : defaults);
- const [activePenIndex,setActivePenIndex] = useState<number>(Number.isInteger(initial.activePenIndex) && initial.activePenIndex >= 0 && initial.activePenIndex < 4 ? initial.activePenIndex : 0);
+ const [pinnedToolboxIds,setPins] = useState<ToolboxItemId[]>(Array.isArray(initial.pinnedToolboxIds) ? [...new Set<ToolboxItemId>(initial.pinnedToolboxIds.filter((x: string) => ['sympy','graph','library','lab'].includes(x)))].slice(0,4) : []);
+ const setPinnedToolboxIds = (items: ToolboxItemId[]) => setPins([...new Set(items.filter(x => ['sympy','graph','library','lab'].includes(x)))].slice(0,4));
+ const [penSlots,setPenSlots] = useState<PenPreset[]>(Array.isArray(initial.penSlots) && initial.penSlots.length >= 1 && initial.penSlots.length <= 10 && initial.penSlots.every((p: PenPreset) => p && typeof p.color === 'string' && typeof p.width === 'number') ? initial.penSlots : defaults);
+ const [activePenIndex,setActivePenIndex] = useState<number>(Number.isInteger(initial.activePenIndex) && initial.activePenIndex >= 0 && initial.activePenIndex < (initial.penSlots?.length || 4) ? initial.activePenIndex : 0);
+ const [hudAnchor,setHudAnchor] = useState<{left:number;top:number;right:number;bottom:number;width:number;height:number}|null>(null);
+ const addPenSlot = (color:string) => { if(penSlots.length>=10)return; setPenSlots([...penSlots,{...penSlots[activePenIndex],id:'custom-'+Date.now(),label:'自定义',color}]);setActivePenIndex(penSlots.length); };
+ const removePenSlot = (index:number) => { if(penSlots.length<=1)return;setPenSlots(penSlots.filter((_,i)=>i!==index));setActivePenIndex(Math.min(activePenIndex,penSlots.length-2)); };
+ const updateActivePenColor = (color:string) => setPenSlots(penSlots.map((p,i)=>i===activePenIndex?{...p,color}:p));
  const [activePopover,setActivePopover] = useState<Popover>(null); const [popoverAnchor,setPopoverAnchor] = useState<{left:number;top:number;right:number;bottom:number;width:number;height:number}|null>(null); const [focusMode,setFocusMode] = useState(false);
  const [leftDrawerOpen,setLeftDrawerOpen] = useState(false); const [rightDrawerOpen,setRightDrawerOpen] = useState(false);
  const [leftDrawerWidth,setLeftDrawerWidth] = useState(320); const [rightDrawerWidth,setRightDrawerWidth] = useState(360);
@@ -27,8 +31,10 @@ function useChromeState() {
  useEffect(() => { const move = (e: PointerEvent) => { if (e.pointerType === 'pen' && e.buttons && dockPosition === 'bottom') setPalmAvoidanceActive(e.clientY >= window.innerHeight - 80); }; const end = () => setPalmAvoidanceActive(false); window.addEventListener('pointerdown',move); window.addEventListener('pointermove',move); window.addEventListener('pointerup',end); window.addEventListener('pointercancel',end); return () => { window.removeEventListener('pointerdown',move); window.removeEventListener('pointermove',move); window.removeEventListener('pointerup',end); window.removeEventListener('pointercancel',end); }; }, [dockPosition]);
  useEffect(() => { if (!activePopover) setPopoverAnchor(null); }, [activePopover]);
  const togglePopover = (id: Exclude<Popover,null>, anchorEl?: HTMLElement | null) => { if (activePopover === id) { setActivePopover(null); setPopoverAnchor(null); } else { setActivePopover(id); if (anchorEl) { const r = anchorEl.getBoundingClientRect(); setPopoverAnchor({left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}); } else setPopoverAnchor(null); } };
- return { dockPosition,setDockPosition,handPreference,setHandPreference,reducedTransparency,setReducedTransparency,pinnedToolboxIds,setPinnedToolboxIds,penSlots,setPenSlots,activePenIndex,setActivePenIndex,activePopover,setActivePopover,popoverAnchor,setPopoverAnchor,togglePopover,focusMode,setFocusMode,leftDrawerOpen,setLeftDrawerOpen,rightDrawerOpen,setRightDrawerOpen,leftDrawerWidth,setLeftDrawerWidth,rightDrawerWidth,setRightDrawerWidth,palmAvoidanceActive,setPalmAvoidanceActive };
+ return { hudAnchor,setHudAnchor,addPenSlot,removePenSlot,updateActivePenColor, dockPosition,setDockPosition,handPreference,setHandPreference,reducedTransparency,setReducedTransparency,pinnedToolboxIds,setPinnedToolboxIds,penSlots,setPenSlots,activePenIndex,setActivePenIndex,activePopover,setActivePopover,popoverAnchor,setPopoverAnchor,togglePopover,focusMode,setFocusMode,leftDrawerOpen,setLeftDrawerOpen,rightDrawerOpen,setRightDrawerOpen,leftDrawerWidth,setLeftDrawerWidth,rightDrawerWidth,setRightDrawerWidth,palmAvoidanceActive,setPalmAvoidanceActive };
 }
 type Chrome = ReturnType<typeof useChromeState>; const Context = createContext<Chrome | null>(null);
 export function StudioChromeProvider({children}: {children: React.ReactNode}) { const value = useChromeState(); return <Context.Provider value={value}>{children}</Context.Provider>; }
 export function useStudioChrome() { const value = useContext(Context); if (!value) throw new Error('useStudioChrome requires StudioChromeProvider'); return value; }
+
+export function useOptionalStudioChrome() { return useContext(Context); }

@@ -607,9 +607,10 @@ function A4Chrome({adapter,tool,prefs,setPrefs,page,onPaper,onClear,onText,onSet
   const pp={open:true,onClose:close,dockPosition:c.dockPosition};
   const active=tool === "marker" ? "highlighter" : ["stroke","pixel"].includes(tool) ? "eraser" : ["lasso","rect"].includes(tool) ? "select" : SHAPE_TYPES.includes(tool) || ["triangle","axes"].includes(tool) ? "shapes" : tool;
   const slot=c.penSlots[c.activePenIndex];
+  useEffect(()=>{if(slot) adapter.applyPenPreset(slot)},[slot]);
   const run=(fn)=>{close();fn();};
   const more=id=>{ if(id === "dock") c.setDockPosition(c.dockPosition === "bottom" ? "top" : "bottom"); else if(id === "hand") c.setHandPreference(c.handPreference === "right" ? "left" : "right"); else if(id === "transparency") c.setReducedTransparency(!c.reducedTransparency); else if(id === "theme") setPrefs({...prefs,theme:prefs.theme === "light" ? "dark" : prefs.theme === "dark" ? "system" : "light"}); else if(id === "settings") onSettings(); else if(id === "history") adapter.onOpenVersionHistory?.(); else if(id === "pdf") adapter.openNativeAction("export-pdf"); else if(id === "png") adapter.openNativeAction("export-png"); else if(id === "open") adapter.openNativeAction("open-file"); else if(id === "find") adapter.openNativeAction("find"); else adapter.openNativeAction("toggle-native-inspector"); close(); };
-  const brush=(key,value)=>{ if(key === "paper") {onPaper(value);return;} if(key === "rulerGuides") {setPrefs({...prefs,showRulers:value});return;} if(key === "palmRejection") {setPrefs({...prefs,penOnly:value});return;} const next={...slot,[key]: key === "smoothing" ? (value ? .5 : 0) : value}; c.setPenSlots(c.penSlots.map((p,i)=>i===c.activePenIndex?next:p)); adapter.applyPenPreset(next); };
+  const brush=(key,value)=>{ if(key === "paper") {onPaper(value);return;} if(key === "rulerGuides") {setPrefs({...prefs,showRulers:value});return;} if(key === "palmRejection") {setPrefs({...prefs,penOnly:value});return;} if (["width","pressure","smoothing"].includes(key)) c.setPenSlots(slots=>slots.map((p,i)=>i===c.activePenIndex?{...p,[key]:key === "smoothing" ? (value ? .5 : 0) : value}:p)); };
   const selectionAction=id=>{ if(id === "edit") onEdit(); else if(id === "verify") onVerify(); else if(id === "copyLatex") navigator.clipboard?.writeText(selection.payload?.latex || ""); else {const map={ai:"ai-explain",pauseSnap:"suspend-snap",copy:"duplicate",ggb:"ggb-plot"};adapter.runSelectionAction(map[id] || id);} };
   return <>
     <TopIslands adapter={adapter}/><FloatingToolDock adapter={adapter} activeTool={active}/><CornerStatusPills adapter={adapter}/><FocusCapsule adapter={adapter}/>
@@ -618,7 +619,7 @@ function A4Chrome({adapter,tool,prefs,setPrefs,page,onPaper,onClear,onText,onSet
       {c.activePopover === 'insert' && <InsertPopover {...pp} mode="a4" onAction={id=>run(()=>{if(id==='text')onText();else adapter.insertContent(({pdf:'pdf',image:'image',embed:'interactive',batch:'image'})[id] || 'interactive',null);})}/>}
       {c.activePopover === 'more' && <MoreMenuPopover {...pp} onAction={more}/>}
       {c.activePopover === 'brush-paper' && <BrushPaperPopover {...pp} mode="a4" color={slot.color} width={slot.width} pressure={slot.pressure} smoothing={!!slot.smoothing} palmRejection={!!prefs.penOnly} rulerGuides={!!prefs.showRulers} grid={false} snap={!noSnap} background="#ffffff" paper={page.paper} onChange={brush} onOpenProperties={()=>{close();adapter.openNativeAction('toggle-native-inspector');}}/>}
-      {c.activePopover === 'toolbox' && <ToolboxPopover {...pp} pinned={c.pinnedToolboxIds} onOpen={id=>run(()=>adapter.onOpenToolboxItem?.(id))} onTogglePin={id=>c.setPinnedToolboxIds(c.pinnedToolboxIds.includes(id)?c.pinnedToolboxIds.filter(x=>x!==id):[...c.pinnedToolboxIds,id])}/>}
+      {c.activePopover === 'toolbox' && <ToolboxPopover {...pp} pinned={c.pinnedToolboxIds} onOpen={id=>run(()=>adapter.onOpenToolboxItem?.(id))} onTogglePin={id=>c.setPinnedToolboxIds(c.pinnedToolboxIds.includes(id)?c.pinnedToolboxIds.filter(x=>x!==id):[...c.pinnedToolboxIds,id].slice(0,4))}/>}
       {c.activePopover === 'eraser-sub' && <EraserSubPopover {...pp} onAction={id=>run(()=>id==='clear' ? (!isReadOnly && onClear()) : adapter.setActiveTool('eraser',id))}/>}
       {c.activePopover === 'select-sub' && <SelectSubPopover {...pp} onAction={id=>run(()=>adapter.setActiveTool('select',id))}/>}
       {c.activePopover === 'shapes-sub' && <ShapesSubPopover {...pp} snap={!noSnap} autoCorrect={!!prefs.autoCorrect} onAction={id=>{if(id==='snap')setNoSnap(!noSnap);else if(id==='autoCorrect')setPrefs({...prefs,autoCorrect:!prefs.autoCorrect});else run(()=>adapter.setActiveTool(id));}}/>}
@@ -2193,16 +2194,16 @@ function App() {
     ctx.setTransform(c.width / pw, 0, 0, c.height / ph, 0, 0);
     ctx.clearRect(0, 0, pw, ph);
 
-    if (["pen", "marker"].includes(g.mode)) {
+    if (["pen", "pencil", "marker"].includes(g.mode)) {
       const m = g.mode === "marker" ? "marker" : "pen";
       const poly = outline({
         points: pts.map(([a, b]) => [a, b]),
         pressures: pts.map(([, , pr]) => prefs.pressure === false ? 0.5 : pr),
-        strokeWidth: prefs[m + "Width"],
-        opacity: m === "marker" ? 36 : 100,
+        strokeWidth: g.mode === "pencil" ? Math.max(1.2, prefs.penWidth * .72) : prefs[m + "Width"],
+        opacity: g.mode === "pencil" ? 72 : m === "marker" ? 36 : 100,
         simulatePressure: g.sim,
       });
-      drawOutlinePolygon(ctx, poly, prefs[m], m === "marker" ? 0.36 : 1);
+      drawOutlinePolygon(ctx, poly, prefs[m], g.mode === "pencil" ? 0.72 : m === "marker" ? 0.36 : 1);
       return;
     }
 
@@ -2372,19 +2373,19 @@ function App() {
     if (e.type === "pointercancel" || e.type === "lostpointercapture") return;
     const pts = g.pts;
     try {
-      if (["pen", "marker"].includes(g.mode)) {
+      if (["pen", "pencil", "marker"].includes(g.mode)) {
         const m = g.mode === "marker" ? "marker" : "pen";
         const pressurePts = prefs.pressure === false ? pts.map(([x,y]) => [x,y,.5]) : pts;
         const inkPts = prefs.smoothing === 0 && pressurePts.length > 2 ? pressurePts : pressurePts.map((p,i,a) => i && i<a.length-1 ? [(a[i-1][0]+2*p[0]+a[i+1][0])/4,(a[i-1][1]+2*p[1]+a[i+1][1])/4,p[2]] : p);
-        if (prefs.autoCorrect && m === "pen" && inkPts.length >= 3) {
+        if (prefs.autoCorrect && g.mode === "pen" && inkPts.length >= 3) {
           const first=inkPts[0], lastPoint=inkPts.at(-1), dx=lastPoint[0]-first[0], dy=lastPoint[1]-first[1], length=Math.hypot(dx,dy);
           const deviation=length ? Math.max(...inkPts.map(p=>Math.abs(dy*(p[0]-first[0])-dx*(p[1]-first[1]))/length)) : Infinity;
           if (length >= 24 && deviation <= Math.max(3,length*.035)) { const line=makeShapeElement("line",first[0],first[1],lastPoint[0],lastPoint[1],{strokeColor:prefs.pen,strokeWidth:prefs.penWidth}); change({items:[...page.items,line]},[line.id]); return; }
         }
         const item = stroke(inkPts, {
-          strokeWidth: prefs[m + "Width"],
+          strokeWidth: g.mode === "pencil" ? Math.max(1.2, prefs.penWidth * .72) : prefs[m + "Width"],
           strokeColor: prefs[m],
-          opacity: m === "marker" ? 36 : 100,
+          opacity: g.mode === "pencil" ? 72 : m === "marker" ? 36 : 100,
           simulatePressure: g.sim,
         });
         change({ items: [...page.items, item] }, [], true);
@@ -2649,7 +2650,7 @@ function App() {
     getDocumentMeta: () => ({ id: doc.id, title: doc.title, saveState: collabState.active ? "collab" : (dirty || status === "正在保存" ? "saving" : "saved"), peerCount: collabState.peers }),
     renameDocument: async title => { if (title.trim()) commit({ ...doc, title: title.trim().slice(0, 60) }); },
     setActiveTool: (id, sub) => { const map = { highlighter:"marker", eraser:sub === "partial" ? "pixel" : "stroke", select:sub === "box" ? "rect" : "lasso" }; select(map[id] || id); },
-    applyPenPreset: p => { K({ ...prefs, pen:p.color, penWidth:p.width, pressure:p.pressure, smoothing:p.smoothing }); select("pen"); },
+    applyPenPreset: p => { K({ ...prefs, pen:p.color, penWidth:p.width, pressure:p.pressure, smoothing:p.smoothing }); select(["pen","pencil","marker"].includes(tool) ? tool : "pen"); },
     undo: () => undo(), redo: () => undo(true), canUndo: () => !!history.current.undo.length && !isReadOnlyCollab(), canRedo: () => !!history.current.redo.length && !isReadOnlyCollab(),
     getZoom: () => scale, setZoom: value => { if (value === "fit-width" || value === "reset") { F(value === "fit-width" ? "width" : "page"); setUserZoom(1); } else setUserZoom(Math.max(.4, Math.min(4, value / baseScale))); },
     getPageState: () => ({ current:idx+1, total:doc.pages.length, isBookmarked:!!page.star }),

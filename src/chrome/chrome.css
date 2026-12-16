@@ -43,3 +43,6 @@
 :root[data-theme=dark] .lg-island-mode .lg-mode-control button[aria-pressed=true],body.mb[data-theme=dark] .lg-island-mode .lg-mode-control button[aria-pressed=true],:root[data-theme=dark] .lg-island .lg-orca-btn[aria-pressed=true],body.mb[data-theme=dark] .lg-island .lg-orca-btn[aria-pressed=true] { background:#0071ec; color:#fff; }
 @media(max-width:767px) { .lg-top-left-group .lg-island-mode { display:flex; } .lg-island-actions { top:52px; } .lg-dock-top { top:100px; } }
 .a4-root .lg-zoom-pill.lg-zoom-pill,.a4-root .lg-page-pill.lg-page-pill { bottom:calc(6px + env(safe-area-inset-bottom)); }
+
+.lg-dock-bottom{bottom:calc(6px + env(safe-area-inset-bottom)) !important}.lg-dock.lg-dock-left{left:6px !important}.lg-dock.lg-dock-right{right:6px !important}.lg-dock-top{top:50px !important}
+.lg-dock button,.lg-dock.lg-dock-left button,.lg-dock.lg-dock-right button{width:34px;height:34px;min-width:34px;min-height:34px;padding:0;border-radius:9px}.lg-dock .lg-ink-slot.active{transform:none;background:transparent}.lg-dock .lg-ink-slot span,.lg-dock .lg-ink-slot.active span{display:flex;align-items:center;justify-content:center;box-shadow:none}@media(max-width:767px){.lg-pen-box .lg-ink-slot:not(.active){display:inline-flex}}
