@@ -1,0 +1,7 @@
+import React from 'react';
+import type { CanvasEngineAdapter } from '../adapters/types';
+export function CornerStatusPills({adapter, stats, toast}: {adapter: CanvasEngineAdapter; stats?: string; toast?: React.ReactNode}) {
+ const page = adapter.getPageState?.(); const zoom = adapter.getZoom();
+ return <><div className="glass-regular lg-zoom-pill" title={adapter.mode === 'a4' ? '210 × 297 mm' : stats || `选择 ${adapter.getSelection().count} 项`}><button aria-label="缩小" onClick={() => adapter.setZoom(zoom / 1.1)}>−</button><button aria-label="重置缩放" onClick={() => adapter.setZoom('reset')}>{Math.round(zoom * 100)}%</button><button aria-label="放大" onClick={() => adapter.setZoom(zoom * 1.1)}>＋</button>{adapter.mode === 'a4' && <button aria-label="适宽" onClick={() => adapter.setZoom('fit-width')}>适宽</button>}</div>{adapter.mode === 'a4' && page && <div className="glass-regular lg-page-pill"><button aria-label="上一页" disabled={page.current <= 1} onClick={() => adapter.navigatePage?.('prev')}>‹</button><span>{page.current} / {page.total}</span><button aria-label="下一页" disabled={page.current >= page.total} onClick={() => adapter.navigatePage?.('next')}>›</button><button aria-label="插入页面" onClick={() => adapter.navigatePage?.('insert')}>＋</button><button aria-label="书签" aria-pressed={page.isBookmarked} onClick={() => adapter.navigatePage?.('toggle-bookmark')}>书签</button></div>}{toast && <div className="lg-toast" role="status">{toast}</div>}</>;
+}
+export default CornerStatusPills;
