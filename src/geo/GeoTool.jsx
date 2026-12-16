@@ -1,8 +1,12 @@
+import { TemplateDrawer } from "./TemplateDrawer";
+import { saveCustomTemplate } from "./templates";
 import { Dynamic } from "./Dynamic";
 import { useEffect, useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import { selected, commit, download, validate, modes, origin } from "./board";
 import css from "./style";
+const perspectiveFor = mode => mode === "3d" ? "T" : mode === "geometry" ? "G" : "AG";
+
 export function GeoTool({ board, t, hidden, onActive }) {
   function placement() {
     const s = board.getAppState(),
@@ -34,11 +38,15 @@ export function GeoTool({ board, t, hidden, onActive }) {
   }
   const [item, pick] = useState(null),
     [session, open] = useState(null);
+  const [warmed, setWarmed] = useState(false);
+  const warmSession = useRef({ item: null });
+  const warmUp = () => setWarmed(true);
   const cachedSession = useRef(null);
   if (session) cachedSession.current = session;
   useEffect(() => {
-    const timer = setTimeout(() => fetch(origin + "/runtime/deployggb.js").catch(() => {}), 2500);
-    return () => clearTimeout(timer);
+    let idle;
+    const timer = setTimeout(() => { const prefetch = () => ["/runtime/deployggb.js", "/runtime/web3d/web3d.nocache.js", "/frame.html", "/bridge.js"].forEach(path => fetch(origin + path, { cache: "force-cache" }).catch(() => {})); if (window.requestIdleCallback) idle = window.requestIdleCallback(prefetch); else prefetch(); }, 2000);
+    return () => { clearTimeout(timer); if (idle != null) window.cancelIdleCallback?.(idle); };
   }, []);
   useEffect(() => {
     const update = () => pick(selected(board) || null);
@@ -62,6 +70,8 @@ export function GeoTool({ board, t, hidden, onActive }) {
       {!hidden && !session && (
         <button
           className="gg-entry"
+          onPointerEnter={warmUp}
+          onFocus={warmUp}
           onClick={start}
           title={item ? "编辑 GeoGebra 构造" : "GeoGebra 数学工具"}
           aria-label={item ? "编辑 GeoGebra 构造" : "GeoGebra 数学工具"}
@@ -106,15 +116,15 @@ export function GeoTool({ board, t, hidden, onActive }) {
         </button>
       )}
       <Dynamic board={board} edit={start} disabled={hidden || !!session} />
-      {cachedSession.current && (
+      {(cachedSession.current || warmed) && (
         <Editor
-          placement={(session || cachedSession.current).placement}
-          plot={(session || cachedSession.current).plot}
+          placement={(session || cachedSession.current || warmSession.current).placement}
+          plot={(session || cachedSession.current || warmSession.current).plot}
           board={board}
           t={t}
-          item={(session || cachedSession.current).item}
+          item={(session || cachedSession.current || warmSession.current).item}
           active={!!session}
-          session={session || cachedSession.current}
+          session={session || cachedSession.current || warmSession.current}
           close={() => {
             open(null);
             onActive(false);
@@ -139,6 +149,9 @@ function Editor({ placement, plot, board, t, item, close, active, session }) {
   const [target, edit] = useState(item),
     [layout, layoutTo] = useState("modal"),
     [win, portal] = useState(null);
+  const [tplOpen, setTplOpen] = useState(false);
+  const pendingTemplate = useRef(null);
+  const templatePromise = useRef(null);
   const [phase, status] = useState("start"),
     [version, V] = useState(""),
     [err, E] = useState(""),
@@ -151,14 +164,15 @@ function Editor({ placement, plot, board, t, item, close, active, session }) {
     timeout = useRef(null);
   const plotted = useRef(false);
   const triedFallbackRef = useRef(false);
-  const openedOnce = useRef(false);
+  const openedOnce = useRef(!active);
   useEffect(() => {
     if (!active) return;
     if (!openedOnce.current) { openedOnce.current = true; return; }
     const nextMode = plot ? "graphing" : Object.hasOwn(modes, old?.mode) ? old.mode : "classic";
     edit(item); plotted.current = false; E("");
-    if (!win && phase === "ready" && config.mode === nextMode && config.local) {
-      send({ action: "reset", source: old?.b64 || "" });
+    if (!win && phase === "ready" && config.local && (config.mode === "classic" || (config.mode !== "3d" && nextMode !== "3d") || config.mode === nextMode)) {
+      send({ action: "reset", source: old?.b64 || "", perspective: perspectiveFor(nextMode) });
+      set(c => ({ ...c, mode: nextMode, source: old?.b64 }));
     } else reset({ mode: nextMode, local: true, source: old?.b64 });
   }, [session, active]);
   const ready = phase === "ready",
@@ -192,10 +206,11 @@ function Editor({ placement, plot, board, t, item, close, active, session }) {
     timeout.current = setTimeout(() => {
       pending.current?.close();
       clear();
+      templatePromise.current?.reject(Error("操作超时，请重试")); templatePromise.current = null;
       E("操作超时，请重试或下载构造。");
     }, 30000);
     send({
-      action: cmd.format ? "export" : cmd.download ? "save" : "switch",
+      action: cmd.format ? "export" : (cmd.download || cmd.saveTemplate) ? "save" : "switch",
       format: cmd.format,
     });
   }
@@ -255,7 +270,7 @@ function Editor({ placement, plot, board, t, item, close, active, session }) {
   useEffect(() => {
     const owner = win || window;
     let disposed = false,
-      loaded = false,
+      loaded = phase === "ready",
       fallbackHandled = false,
       timer;
     const fallback = () => {
@@ -274,7 +289,7 @@ function Editor({ placement, plot, board, t, item, close, active, session }) {
       clearTimeout(timer);
       timer = setTimeout(fallback, n);
     }
-    arm(10000);
+    if (!loaded) arm(10000);
     const listener = async (ev) => {
       if (
         disposed ||
@@ -307,6 +322,7 @@ function Editor({ placement, plot, board, t, item, close, active, session }) {
             clearTimeout(timer);
             V(msg.version);
             status("ready");
+            if (pendingTemplate.current) { send({ action: "template", name: pendingTemplate.current }); pendingTemplate.current = null; }
             if (plot && !plotted.current) {
               send({ action: "plot", ...(typeof plot === "string" ? { expr: plot } : { expr: plot.expr, commands: plot.commands }) });
               plotted.current = true;
@@ -314,8 +330,10 @@ function Editor({ placement, plot, board, t, item, close, active, session }) {
             break;
           case "error":
             throw Error(msg.error);
+          case "saved":
           case "source":
             if (!cmd || cmd.format) return;
+            if (cmd.saveTemplate) { validate(msg.b64); await saveCustomTemplate({ ...cmd.saveTemplate, b64: msg.b64, mode: config.mode }); templatePromise.current?.resolve(); templatePromise.current = null; clear(); return; }
             if (cmd.download) {
               download(msg.b64);
               clear();
@@ -335,7 +353,8 @@ function Editor({ placement, plot, board, t, item, close, active, session }) {
               setTimeout(() => win.close(), 150);
             }
             clear();
-            reset({ mode: cmd.mode || config.mode, source: msg.b64 });
+            if (cmd.mode && config.local && (config.mode === "classic" || (config.mode !== "3d" && cmd.mode !== "3d") || config.mode === cmd.mode)) { send({ action: "reset", source: msg.b64, perspective: perspectiveFor(cmd.mode) }); set(c => ({ ...c, mode: cmd.mode, source: msg.b64 })); }
+            else reset({ mode: cmd.mode || config.mode, source: msg.b64 });
             break;
           case "image":
             if (!cmd?.format || cmd.format !== msg.format) return;
@@ -353,6 +372,7 @@ function Editor({ placement, plot, board, t, item, close, active, session }) {
         pending.current?.close();
         clear();
         if (!loaded) status("error");
+        templatePromise.current?.reject(e); templatePromise.current = null;
         E(e.message || "处理失败，请重试。");
       }
     };
@@ -406,6 +426,7 @@ function Editor({ placement, plot, board, t, item, close, active, session }) {
       >
         <div className="gg-bar">
           <strong className="gg-label">GeoGebra</strong>
+          <button type="button" onClick={() => setTplOpen(true)}>模板库</button>
           <select
             aria-label="实验模板"
             value=""
@@ -469,6 +490,13 @@ function Editor({ placement, plot, board, t, item, close, active, session }) {
             关闭
           </button>
         </div>
+        <TemplateDrawer open={tplOpen && active} onClose={() => setTplOpen(false)} busy={busy || !ready}
+          onApplyBuiltin={(tpl) => { setTplOpen(false); edit(null); const mode = tpl.mode || "classic";
+            if (ready && config.local && (config.mode === "classic" || (config.mode !== "3d" && mode !== "3d") || config.mode === mode)) {
+              send({ action: "reset", source: "", perspective: perspectiveFor(mode) }); send({ action: "template", name: tpl.templateKey }); set(c => ({ ...c, mode, source: null }));
+            } else { pendingTemplate.current = tpl.templateKey; reset({ mode, source: null }); } }}
+          onApplyCustom={(tpl) => { setTplOpen(false); try { const source = validate(tpl.b64); edit(null); if (ready) send({ action: "template", b64: source }); else reset({ source }); } catch (e) { E(e.message || "模板无效"); } }}
+          onSaveCurrent={(details) => new Promise((resolve, reject) => { if (disabled || action.current) return reject(Error("编辑器正忙")); templatePromise.current = { resolve, reject }; ask({ saveTemplate: details }); })} />
         <div className="gg-stage">
           <iframe
             title="GeoGebra Applet"

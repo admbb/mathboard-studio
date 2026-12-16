@@ -26,9 +26,6 @@
     prior,
     stable,
     settling = false;
-  setInterval(() => {
-    if (api && !settling) stable = view();
-  }, 180);
   function view() {
     try {
       const v = JSON.parse(api.getViewProperties(1));
@@ -36,8 +33,13 @@
         return v;
     } catch {}
   }
-  function resize() {
+  function resize(immediate = false) {
     if (!api) return;
+    if (immediate === true) {
+      clearTimeout(timer); prior = null; settling = false;
+      requestAnimationFrame(() => { if (api) { api.setSize(innerWidth, innerHeight); stable = view(); } });
+      return;
+    }
     prior = prior || stable || view();
     settling = true;
     api.setSize(innerWidth, innerHeight);
@@ -104,15 +106,18 @@
                 ...(source ? { ggbBase64: source } : {}),
                 appletOnLoad: (instance) => {
                   api = instance;
+                  let wait;
+                  api.registerUpdateListener(() => {
+                    if (!settling) stable = view();
+                    if (compact) {
+                      clearTimeout(wait);
+                      wait = setTimeout(() => send("changed"), 180);
+                    }
+                  });
                   if (compact) {
                     try {
                       api.setPerspective(mode === "3d" ? "T" : "G");
                     } catch {}
-                    let wait;
-                    api.registerUpdateListener(() => {
-                      clearTimeout(wait);
-                      wait = setTimeout(() => send("changed"), 180);
-                    });
                   }
                   stable = view();
                   resize();
@@ -174,10 +179,14 @@
       }
       if (!api) return;
       if (action === "reset") {
-        api.reset();
-        if (typeof source === "string" && source) api.setBase64(source);
-        resize();
+        if (["AG", "G", "T"].includes(ev.data.perspective)) { try { api.setPerspective(ev.data.perspective); } catch {} }
+        if (typeof source === "string" && source) api.setBase64(source); else api.reset();
+        resize(true);
         send("ready", { version: api.getVersion(), count: api.getObjectNumber(), reused: true });
+      }
+      if (action === "perspective") {
+        if (["AG", "G", "T"].includes(ev.data.perspective)) { try { api.setPerspective(ev.data.perspective); } catch {} }
+        resize(true);
       }
       if (action === "resize") resize();
       if (action === "plot") {
@@ -193,7 +202,15 @@
         if (!success) throw Error("函数无法绘制，请检查表达式。");
       }
       if (action === "template") {
+        if (ev.data.b64) {
+          if (typeof ev.data.b64 !== "string" || !/^UEsDB[A-Za-z0-9+/]+=*$/.test(ev.data.b64) || ev.data.b64.length > 2000000) throw Error("构造文件不完整或过大。");
+          api.setBase64(ev.data.b64); resize(true); return;
+        }
         const list = {
+          trig: ["A=Slider(0.5,4,0.1)", "w=Slider(0.5,4,0.1)", "SetValue(A,2)", "SetValue(w,1)", "f(x)=A*sin(w*x)"],
+          tangent: ["f(x)=x^2", "a=Slider(-3,3,0.1)", "SetValue(a,1)", "P=(a,f(a))", "Tangent(P,f)"],
+          ellipse: ["F_1=(-3,0)", "F_2=(3,0)", "c=Ellipse(F_1,F_2,5)", "P=Point(c)"],
+          cone: ["Cone((0,0,0),(0,0,3),2)"],
           parabola: ["a=Slider(-4,4,0.1)", "SetValue(a,1)", "f(x)=a*x^2"],
           circle: ["O=(0,0)", "c=Circle(O,1)", "P=Point(c)", "Segment(O,P)"],
           triangle: ["A=(-3,-1)", "B=(3,-1)", "C=(1,3)", "Polygon(A,B,C)"],
